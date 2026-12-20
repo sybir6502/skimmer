@@ -355,15 +355,10 @@ impl Analyzer {
     /// Bins `b-1, b, b+1` divided by the noise amplitude of `b` (the neural
     /// decoder's input, also written by `skimmer dataset`).
     fn nn_input(&self, b: usize) -> [Complex32; 3] {
-        self.nn_input_capped(b, f32::INFINITY)
-    }
-
-    /// As `nn_input`, but a channel louder than `NN_MAX_LEVEL_DB` (by the
-    /// decoder's level `level_db`) is scaled down to that level: the network
-    /// was trained on signals up to about 20 dB and misreads stronger ones.
-    fn nn_input_capped(&self, b: usize, level_db: f32) -> [Complex32; 3] {
-        let over = (level_db - NN_MAX_LEVEL_DB).max(0.0);
-        let a = 10f32.powf(-over / 20.0) / self.noise_lin[b].sqrt();
+        // No cap. (`nn_input_capped(b, f32::INFINITY)` would scale by
+        // 10^(-inf) = 0: every frame zero, as the neural decoder and
+        // `skimmer dataset` got for a while.)
+        let a = 1.0 / self.noise_lin[b].sqrt();
         [self.bin_value(b - 1) * a, self.bin_value(b) * a, self.bin_value(b + 1) * a]
     }
 
@@ -742,5 +737,24 @@ impl Analyzer {
                 neural::STEPS_SKIPPED.load(Relaxed)
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod nn_input_tests {
+    use super::*;
+
+    /// The neural input of a carrier is not zero.
+    #[test]
+    fn nn_input_is_not_zero() {
+        let fs = 6000.0;
+        let mut an = Analyzer::new(fs, 0.0);
+        let f = an.bin_freq(100.0);
+        let x: Vec<Complex32> = (0..fs as usize)
+            .map(|i| Complex32::from_polar(1.0, 2.0 * std::f32::consts::PI * (f * i as f64 / fs) as f32))
+            .collect();
+        an.process(&x);
+        let v = an.nn_input(100);
+        assert!(v[1].norm() > 1.0, "{v:?}");
     }
 }
