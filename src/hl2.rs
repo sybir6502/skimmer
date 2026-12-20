@@ -17,6 +17,9 @@ pub const PORT: u16 = 1024;
 /// Sample rates the radio offers (C&C register 0, C1 bits 1:0).
 pub const RATES: [f64; 4] = [48_000.0, 96_000.0, 192_000.0, 384_000.0];
 const PACKET_LEN: usize = 1032;
+/// Packets lost since start, all radios (shown by the web dashboard).
+pub static LOST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Receivers the HL2 gateware runs at once.
 pub const MAX_RX: usize = 4;
 
@@ -216,6 +219,7 @@ impl Hl2Reader {
             let gap = seq.wrapping_sub(prev).wrapping_sub(1);
             if gap > 0 && gap < 1 << 20 {
                 self.lost += gap as u64;
+                LOST.fetch_add(gap as u64, std::sync::atomic::Ordering::Relaxed);
                 // Fill lost packets with silence so the time line (and the
                 // times of spots in a recording) does not slip.
                 if gap <= 4096 {

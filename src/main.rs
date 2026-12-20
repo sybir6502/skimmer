@@ -10,6 +10,7 @@ mod decoder;
 mod neural;
 mod dsp;
 mod engine;
+mod web;
 mod hl2;
 mod siggen;
 mod gui;
@@ -171,6 +172,9 @@ pub struct RunArgs {
     /// Telnet server (DX cluster) port for spots, 0 = disabled
     #[arg(long, default_value_t = 7300)]
     pub telnet_port: u16,
+    /// Web dashboard port (spots, channels, waterfall in a browser; 0 = off)
+    #[arg(long, default_value_t = 0)]
+    pub http_port: u16,
     /// Callsign used as the "spotter" in the telnet server
     #[arg(long, default_value = "SKIMMER")]
     pub mycall: String,
@@ -589,6 +593,7 @@ fn localize_run_args(cmd: clap::Command) -> clap::Command {
             "realtime" => M::ArgRealtime,
             "looping" => M::ArgLoop,
             "telnet_port" => M::ArgTelnetPort,
+            "http_port" => M::ArgHttpPort,
             "mycall" => M::ArgMycall,
             "op_name" => M::ArgOpName,
             "qth" => M::ArgQth,
@@ -735,6 +740,17 @@ fn run(cli: Cli) -> Result<()> {
     }
 }
 
+/// Start the web dashboard if `--http-port` is set.
+fn start_web(r: &RunArgs, bands: Vec<web::Band>) {
+    if r.http_port == 0 {
+        return;
+    }
+    match web::start(r.http_port, format!("{}-#", r.mycall.to_uppercase()), bands) {
+        Ok(()) => eprintln!("Web: http://0.0.0.0:{}/", r.http_port),
+        Err(e) => eprintln!("Web: port {}: {e}", r.http_port),
+    }
+}
+
 /// Live decoding of several bands on a Hermes Lite 2, one receiver and one
 /// engine each; the spots of all go to the same printer and cluster.
 fn decode_bands(
@@ -761,6 +777,7 @@ fn decode_bands(
         shareds.push(shared);
     }
     drop(stx);
+    start_web(&r, r.bands.iter().zip(&shareds).map(|(f, s)| web::Band { label: format!("{f:.1}"), shared: s.clone() }).collect());
     let segments = |shareds: &[Arc<Mutex<Shared>>]| {
         if let Some(c) = &cluster {
             c.set_segments(shareds.iter().map(|s| s.lock().unwrap().freq_range).collect());
@@ -856,6 +873,7 @@ fn decode(r: RunArgs) -> Result<()> {
         return decode_bands(r, cfg, stx, printer, cluster_bands);
     }
     let engine = Engine::start(cfg, shared.clone(), Some(stx))?;
+    start_web(&r, vec![web::Band { label: format!("{:.1}", r.freq), shared: shared.clone() }]);
     set_segment(&shared.lock().unwrap());
     eprintln!("{}", shared.lock().unwrap().status);
     let live = matches!(r.source, SourceArg::Hackrf | SourceArg::Rsp1 | SourceArg::Rtlsdr | SourceArg::Hl2 | SourceArg::Audio);

@@ -102,6 +102,7 @@ pub enum M {
     ArgRate,
     ArgFreq,
     ArgBands,
+    ArgHttpPort,
     ArgSpan,
     ArgInputCenter,
     ArgLna,
@@ -537,6 +538,15 @@ fn table(m: M) -> [&'static str; 7] {
             "Hermes Lite 2: hasta 4 bandas a la vez, un receptor cada una: centros [kHz] separados por comas (en lugar de --freq)",
             "Hermes Lite 2: до 4 смуг одночасно, кожна на окремому приймачі: центри [кГц] через кому (замість --freq)",
             "Hermes Lite 2: do 4 pojasa odjednom, svaki na svom prijemniku: središta [kHz] odvojena zarezom (umjesto --freq)",
+        ],
+        ArgHttpPort => [
+            "Web dashboard port (spots, channels, waterfall in a browser; 0 = off)",
+            "Port panelu WWW (spoty, kanały, wodospad w przeglądarce; 0 = wyłączony)",
+            "Porta della dashboard web (spot, canali, waterfall nel browser; 0 = spenta)",
+            "Port des Web-Dashboards (Spots, Kanäle, Wasserfall im Browser; 0 = aus)",
+            "Puerto del panel web (spots, canales, cascada en el navegador; 0 = apagado)",
+            "Порт веб-панелі (споти, канали, водоспад у браузері; 0 = вимкнено)",
+            "Port web nadzorne ploče (spotovi, kanali, vodopad u pregledniku; 0 = isključeno)",
         ],
         ArgSpan => [
             "Width of the decoded band [kHz]",

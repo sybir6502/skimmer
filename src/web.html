@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skimmer</title>
+<style>
+  :root {
+    --bg: #101317; --panel: #181c22; --line: #2a3038; --text: #d8dde3;
+    --muted: #8a949f; --accent: #4fb3ff; --cq: #7bd88f; --de: #e0b24f; --bad: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 6px 22px; align-items: baseline;
+           padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { font-size: 17px; margin: 0; font-weight: 600; }
+  .muted { color: var(--muted); }
+  .bad { color: var(--bad); }
+  main { display: grid; grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); gap: 14px; padding: 14px 16px; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 14px; }
+  section h2 { font-size: 15px; margin: 0 0 8px; font-weight: 600; display: flex; gap: 14px; align-items: baseline; flex-wrap: wrap; }
+  body.nowf .wf { display: none; }
+  .wf { width: 100%; height: 220px; display: block; image-rendering: pixelated; background: #000; border-radius: 3px 3px 0 0; }
+  .axis { width: 100%; height: 34px; display: block; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th { text-align: left; color: var(--muted); font-weight: 500; font-size: 12px; padding: 3px 6px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--panel); }
+  td { padding: 2px 6px; border-bottom: 1px solid #1f242b; white-space: nowrap; }
+  td.num { text-align: right; }
+  td.text { font-family: ui-monospace, "SF Mono", Consolas, monospace; font-size: 12.5px; color: #b9c2cb; overflow: hidden; text-overflow: ellipsis; max-width: 0; width: 100%; }
+  .scroll { max-height: 340px; overflow: auto; }
+  .spots { max-height: calc(100vh - 170px); overflow: auto; }
+  a.call { color: var(--accent); text-decoration: none; font-weight: 600; }
+  a.call:hover { text-decoration: underline; }
+  .tag { font-size: 11px; padding: 0 5px; border-radius: 3px; }
+  .tag.cq { color: var(--cq); border: 1px solid var(--cq); }
+  .tag.de { color: var(--de); border: 1px solid var(--de); }
+  tr.new td { animation: flash 2.5s ease-out; }
+  @keyframes flash { from { background: #24415c; } to { background: transparent; } }
+  .controls { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+  input[type=search] { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; width: 140px; }
+  details > summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="node">Skimmer</h1>
+  <span id="uptime" class="muted"></span>
+  <span id="lost" class="muted"></span>
+  <span id="conn" class="muted"></span>
+  <label class="muted" style="margin-left:auto"><input type="checkbox" id="wfon"> Waterfall</label>
+</header>
+<main>
+  <div id="bands"></div>
+  <div>
+    <section>
+      <h2>Spots <span id="nspots" class="muted"></span></h2>
+      <div class="controls">
+        <input type="search" id="filter" placeholder="Callsign…">
+        <label><input type="checkbox" id="cqonly"> CQ only</label>
+        <label><input type="checkbox" id="unique"> One per call</label>
+      </div>
+      <div class="spots">
+        <table>
+          <thead><tr><th>UTC</th><th>kHz</th><th>Call</th><th class="num">dB</th><th class="num">WPM</th><th></th></tr></thead>
+          <tbody id="spotrows"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const bands = [];          // {el, wf, axis, ctx, gen, lo, hi, width, chans}
+const spots = new Map();   // key -> spot
+let lastSpotT = 0, firstLoad = true;
+
+// Same palette as the desktop waterfall.
+const LUT = (() => {
+  const stops = [[0, [0, 0, 0.04]], [0.25, [0.02, 0.1, 0.42]], [0.5, [0, 0.7, 0.9]], [0.75, [1, 0.9, 0.1]], [1, [1, 1, 1]]];
+  const lut = new Uint8ClampedArray(256 * 4);
+  for (let v = 0; v < 256; v++) {
+    const t = v / 255;
+    let c = [1, 1, 1];
+    for (let i = 0; i < stops.length - 1; i++) {
+      const [a, ca] = stops[i], [b, cb] = stops[i + 1];
+      if (t <= b) { const k = (t - a) / (b - a); c = ca.map((x, j) => x + (cb[j] - x) * k); break; }
+    }
+    lut.set([c[0] * 255, c[1] * 255, c[2] * 255, 255], v * 4);
+  }
+  return lut;
+})();
+
+function esc(s) { return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+function hms(t) { return new Date(t * 1000).toISOString().slice(11, 19); }
+function dur(s) { const d = Math.floor(s / 86400), h = Math.floor(s / 3600) % 24, m = Math.floor(s / 60) % 60; return (d ? d + "d " : "") + h + "h " + m + "m"; }
+function bandName(lo) {
+  const m = [[1800, "160 m"], [3500, "80 m"], [5300, "60 m"], [7000, "40 m"], [10100, "30 m"], [14000, "20 m"], [18068, "17 m"], [21000, "15 m"], [24890, "12 m"], [28000, "10 m"]];
+  let n = "";
+  for (const [f, name] of m) if (lo + 30 >= f) n = name;
+  return n;
+}
+
+function makeBand(i) {
+  const el = document.createElement("section");
+  el.innerHTML = `<h2><span class="title"></span><span class="muted info"></span></h2>
+    <canvas class="wf" height="300"></canvas><canvas class="axis"></canvas>
+    <details open><summary>Channels</summary><div class="scroll"><table>
+      <thead><tr><th>kHz</th><th class="num">WPM</th><th class="num">dB</th><th>Call</th><th>Text</th></tr></thead>
+      <tbody></tbody></table></div></details>`;
+  $("bands").appendChild(el);
+  const wf = el.querySelector(".wf");
+  const b = { i, el, wf, axis: el.querySelector(".axis"), ctx: wf.getContext("2d"), gen: 0, lo: 0, hi: 0, width: 0, chans: [] };
+  bands.push(b);
+  return b;
+}
+
+async function pollWaterfall(b) {
+  try {
+    const r = await fetch(`api/wf?b=${b.i}&since=${b.gen}`);
+    const buf = await r.arrayBuffer();
+    const dv = new DataView(buf);
+    const gen = Number(dv.getBigUint64(0, true)), width = dv.getUint32(8, true), n = dv.getUint32(12, true);
+    if (width && width !== b.width) { b.width = width; b.wf.width = width; b.gen = 0; }
+    if (n && width) {
+      b.ctx.drawImage(b.wf, 0, n);  // scroll down
+      const img = b.ctx.createImageData(width, n);
+      const rows = new Uint8Array(buf, 16);
+      for (let k = 0; k < n; k++) {         // rows come oldest first; newest goes on top
+        const y = n - 1 - k;
+        for (let x = 0; x < width; x++) img.data.set(LUT.subarray(rows[k * width + x] * 4, rows[k * width + x] * 4 + 4), (y * width + x) * 4);
+      }
+      b.ctx.putImageData(img, 0, 0);
+    }
+    b.gen = gen;
+  } catch (e) { /* next round */ }
+}
+
+function drawAxis(b) {
+  const c = b.axis, w = c.clientWidth, h = c.clientHeight, dpr = window.devicePixelRatio || 1;
+  c.width = w * dpr; c.height = h * dpr;
+  const g = c.getContext("2d");
+  g.scale(dpr, dpr);
+  g.clearRect(0, 0, w, h);
+  if (!(b.hi > b.lo)) return;
+  const x = (f) => (f - b.lo) / (b.hi - b.lo) * w;
+  g.fillStyle = "#8a949f"; g.strokeStyle = "#3a424c"; g.font = "11px system-ui"; g.textAlign = "center";
+  for (let f = Math.ceil(b.lo / 5) * 5; f <= b.hi; f += 5) {
+    g.beginPath(); g.moveTo(x(f), 0); g.lineTo(x(f), 5); g.stroke();
+    g.fillText(f.toFixed(0), x(f), 15);
+  }
+  g.fillStyle = "#4fb3ff"; g.font = "600 10.5px system-ui";
+  let lastX = -1e9;
+  for (const ch of b.chans) {
+    if (!ch.call) continue;
+    const cx = x(ch.f);
+    if (cx - lastX < 44) continue;
+    g.fillText(ch.call, cx, 30);
+    lastX = cx;
+  }
+}
+
+function renderSpots() {
+  const q = $("filter").value.trim().toUpperCase(), cqOnly = $("cqonly").checked, unique = $("unique").checked;
+  let list = [...spots.values()].sort((a, b) => b.t - a.t || a.f - b.f);
+  if (q) list = list.filter((s) => s.call.includes(q));
+  if (cqOnly) list = list.filter((s) => s.cq);
+  if (unique) { const seen = new Set(); list = list.filter((s) => !seen.has(s.call) && seen.add(s.call)); }
+  $("nspots").textContent = `${list.length} shown · ${new Set([...spots.values()].map((s) => s.call)).size} calls`;
+  $("spotrows").innerHTML = list.slice(0, 1500).map((s) => `<tr class="${s.fresh ? "new" : ""}">
+    <td>${hms(s.t)}</td><td class="num">${s.f.toFixed(1)}</td>
+    <td><a class="call" href="https://www.qrz.com/db/${encodeURIComponent(s.call)}" target="_blank" rel="noopener">${esc(s.call)}</a></td>
+    <td class="num">${s.snr}</td><td class="num">${s.wpm}</td>
+    <td><span class="tag ${s.cq ? "cq" : "de"}">${s.cq ? "CQ" : "DE"}</span></td></tr>`).join("");
+  for (const s of spots.values()) s.fresh = false;
+}
+
+async function pollState() {
+  try {
+    const r = await fetch(`api/state?since=${Math.max(0, lastSpotT - 120)}`);
+    const st = await r.json();
+    $("conn").textContent = "";
+    $("node").textContent = st.node;
+    document.title = st.node;
+    $("uptime").textContent = "up " + dur(st.uptime);
+    $("lost").textContent = st.lost ? `HL2 lost packets: ${st.lost}` : "";
+    $("lost").className = st.lost ? "bad" : "muted";
+    let added = false;
+    st.bands.forEach((bs, i) => {
+      const b = bands[i] || makeBand(i);
+      b.lo = bs.lo; b.hi = bs.hi; b.chans = bs.channels;
+      b.el.querySelector(".title").textContent = `${bandName(bs.lo)} ${bs.lo.toFixed(1)}–${bs.hi.toFixed(1)} kHz`;
+      b.el.querySelector(".info").textContent = `${bs.channels.length} channels · DSP ${(bs.load * 100).toFixed(0)}%` + (bs.running ? "" : " · stopped");
+      b.el.querySelector("tbody").innerHTML = bs.channels.map((c) => `<tr>
+        <td class="num">${c.f.toFixed(2)}</td><td class="num">${c.wpm}</td><td class="num">${c.snr}</td>
+        <td>${c.call ? `<a class="call" href="https://www.qrz.com/db/${encodeURIComponent(c.call)}" target="_blank" rel="noopener">${esc(c.call)}</a>` : ""}</td>
+        <td class="text" title="${esc(c.text)}">${esc(c.text)}</td></tr>`).join("");
+      drawAxis(b);
+      for (const s of bs.spots) {
+        const key = `${s.t}|${s.call}|${s.f}`;
+        if (!spots.has(key)) { s.fresh = !firstLoad; spots.set(key, s); added = true; }
+        if (s.t > lastSpotT) lastSpotT = s.t;
+      }
+    });
+    if (spots.size > 5000) {
+      const keep = [...spots.entries()].sort((a, b) => b[1].t - a[1].t).slice(0, 4000);
+      spots.clear(); keep.forEach(([k, v]) => spots.set(k, v));
+    }
+    if (added || firstLoad) renderSpots();
+    firstLoad = false;
+  } catch (e) {
+    $("conn").textContent = "· no connection";
+    $("conn").className = "bad";
+  }
+}
+
+for (const id of ["filter", "cqonly", "unique"]) $(id).addEventListener("input", renderSpots);
+window.addEventListener("resize", () => bands.forEach(drawAxis));
+
+// The waterfall is most of the traffic: it can be switched off (remembered
+// in this browser) for slow links.
+const wfOn = () => $("wfon").checked;
+$("wfon").checked = localStorage.getItem("skimmer.wf") !== "off";
+const applyWf = () => {
+  localStorage.setItem("skimmer.wf", wfOn() ? "on" : "off");
+  document.body.classList.toggle("nowf", !wfOn());
+  if (!wfOn()) bands.forEach((b) => { b.gen = 0; });  // start fresh when back on
+};
+$("wfon").addEventListener("change", applyWf);
+applyWf();
+
+// Each poll waits for the previous one, so a slow link never piles up requests.
+async function loop(fn, ms) {
+  for (;;) {
+    const t = Date.now();
+    await fn();
+    await new Promise((r) => setTimeout(r, Math.max(200, ms - (Date.now() - t))));
+  }
+}
+loop(pollState, 2000);
+loop(async () => { if (wfOn()) for (const b of bands) await pollWaterfall(b); }, 1000);
+</script>
+</body>
+</html>
