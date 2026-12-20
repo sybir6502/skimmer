@@ -265,6 +265,8 @@ impl CallTracker {
         let (count, ctx) = self.seen[&call];
         let ok = match scp_known(&call) {
             // Unknown to the call database: most such reads are misreads.
+            // Three characters (E9A, T7X): usually a longer call cut short.
+            Some(false) if call.len() <= 3 => count >= 6,
             Some(false) => (count >= 3 && ctx) || count >= 5,
             _ => (count >= 2 && ctx) || count >= 3,
         };
@@ -305,6 +307,17 @@ impl CallTracker {
                 && ((*n >= count && (near(c, call) || overlaps(c, call)))
                     || (unknown && *n >= 2 * count.max(1) && same_ends(c, call)))
         })
+    }
+
+    /// How many times `call` was read on this channel.
+    pub fn count(&self, call: &str) -> u32 {
+        self.seen.get(call).map_or(0, |e| e.0)
+    }
+
+    /// True if a call read on this channel makes `call`, read `count`
+    /// times on a neighbouring channel, look like a misread of it.
+    pub fn better_variant_of(&self, call: &str, count: u32) -> bool {
+        self.has_better_variant(call, count)
     }
 
     /// True if this channel's reading of `call` would not be spotted

@@ -415,6 +415,18 @@ impl Analyzer {
                 i += 1;
             }
         }
+        // A neighbouring channel (the same signal split in two, or
+        // the station's own frequency next to a caller) that read a better
+        // variant of the call cancels the spot: HA1DA next to HA1DAE.
+        let near_hz = 200.0;
+        new_spots.retain(|(bin, c, _, _)| {
+            let f = self.bin_freq(*bin as f64);
+            let Some(me) = self.channels.iter().find(|ch| ch.bin == *bin) else { return true };
+            let n = me.calls.count(&c.call).max(1);
+            !self.channels.iter().any(|ch| {
+                ch.bin != *bin && (self.bin_freq(ch.bin as f64) - f).abs() <= near_hz && ch.calls.better_variant_of(&c.call, n)
+            })
+        });
         self.push_spots(new_spots);
     }
 
