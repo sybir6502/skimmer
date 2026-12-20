@@ -272,6 +272,46 @@ Terminal mode (no window): spots on stdout, DX cluster node on port 7300:
 target/release/skimmer decode --freq 7020 --mycall SP5XYZ
 ```
 
+### Web dashboard
+
+`--http-port 8080` (or `http-port = 8080` in the configuration file) serves a
+read-only page at `http://<host>:8080/`: the latest spots, the active
+channels with their text, and a waterfall of every decoded band. It is meant
+for a skimmer running without a screen next to the radio. The waterfall can
+be switched off on the page (the choice is remembered in the browser), which
+helps over a slow link. The page has no password: do not expose the port to
+the Internet. `0` (the default) turns it off.
+
+### Running unattended
+
+A skimmer next to the radio can run as a systemd user service with
+`skimmer decode` and its settings in the configuration file. When the
+receiver stops sending (the radio is switched off or unreachable, the SDR is
+unplugged) the program exits with an error, so `Restart=always` starts it
+again once the receiver is back:
+
+```ini
+# ~/.config/systemd/user/skimmer.service
+[Unit]
+Description=CW skimmer
+After=network-online.target
+
+[Service]
+ExecStart=%h/skimmer/target/release/skimmer decode
+Restart=always
+RestartSec=20
+StandardOutput=append:%h/skimmer/spots.log
+StandardError=append:%h/skimmer/skimmer.log
+
+[Install]
+WantedBy=default.target
+```
+
+```sh
+systemctl --user enable --now skimmer
+sudo loginctl enable-linger $USER   # start at boot, without logging in
+```
+
 ## Built-in DX cluster
 
 The program runs a DX cluster node (telnet, port 7300 by default; change it
@@ -441,6 +481,24 @@ for e in map(json.loads, open("data/index.jsonl")):
     frames = x[e["frame"]:e["frame"] + e["frames"]]
     text = e["text"]
 ```
+
+`skimmer dataset-real` makes the same kind of data from a real recording
+(`--record`): every channel is cut into transmissions, labelled with the
+Bayesian decoder's text. Only sure transmissions are kept: every character
+read with confidence of at least `--min-conf` (0.5), SNR of at least
+`--min-snr` (6 dB), every word a common word, a number or a callsign from
+the call database, and at least one callsign. The key track is unknown
+(`keys.u8` = 255) and `train_cw.py` then trains only the text output on
+them; `--val-after UNIX_TIME` keeps the real transmissions from that time on
+for validation.
+
+```sh
+skimmer dataset-real --file 40m.cs16 --out data_real --scp MASTER.SCP
+```
+
+Labels from the Bayesian decoder teach the network what that decoder already
+reads well: on a contest recording this lowered the network's error rate on
+real signals from 8% to 2%, but found no more stations.
 
 ### Neural decoder (experimental)
 

@@ -273,6 +273,45 @@ Tryb terminalowy (bez okna): spoty na stdout, węzeł DX cluster na porcie 7300:
 target/release/skimmer decode --freq 7020 --mycall SP5XYZ
 ```
 
+### Panel w przeglądarce
+
+`--http-port 8080` (albo `http-port = 8080` w pliku konfiguracyjnym)
+udostępnia stronę tylko do odczytu pod `http://<host>:8080/`: ostatnie spoty,
+aktywne kanały z tekstem i wodospad każdego dekodowanego pasma. Przydaje się
+przy skimmerze pracującym bez ekranu przy radiu. Wodospad można wyłączyć na
+stronie (wybór zapamiętuje przeglądarka), co pomaga przy wolnym łączu. Strona
+nie ma hasła: nie wystawiaj portu do Internetu. `0` (domyślnie) wyłącza panel.
+
+### Praca bez nadzoru
+
+Skimmer przy radiu może działać jako usługa użytkownika systemd z
+`skimmer decode` i ustawieniami w pliku konfiguracyjnym. Gdy odbiornik
+przestaje przysyłać dane (radio wyłączone lub nieosiągalne, SDR odłączony),
+program kończy się z błędem, a `Restart=always` uruchamia go ponownie, gdy
+odbiornik wróci:
+
+```ini
+# ~/.config/systemd/user/skimmer.service
+[Unit]
+Description=CW skimmer
+After=network-online.target
+
+[Service]
+ExecStart=%h/skimmer/target/release/skimmer decode
+Restart=always
+RestartSec=20
+StandardOutput=append:%h/skimmer/spots.log
+StandardError=append:%h/skimmer/skimmer.log
+
+[Install]
+WantedBy=default.target
+```
+
+```sh
+systemctl --user enable --now skimmer
+sudo loginctl enable-linger $USER   # start przy uruchomieniu, bez logowania
+```
+
 ## Wbudowany DX cluster
 
 Program uruchamia węzeł DX cluster (telnet, domyślnie port 7300; zmiana przez
@@ -441,6 +480,23 @@ for e in map(json.loads, open("dane/index.jsonl")):
     frames = x[e["frame"]:e["frame"] + e["frames"]]
     text = e["text"]
 ```
+
+`skimmer dataset-real` robi takie same dane z prawdziwego nagrania
+(`--record`): każdy kanał jest cięty na nadania podpisane tekstem dekodera
+bayesowskiego. Zostają tylko pewne: każdy znak odczytany z pewnością co
+najmniej `--min-conf` (0,5), SNR co najmniej `--min-snr` (6 dB), każde słowo
+częste, liczba albo znak z bazy znaków, i co najmniej jeden znak. Kluczowanie
+jest nieznane (`keys.u8` = 255), więc `train_cw.py` uczy na nich tylko
+wyjścia tekstowego; `--val-after CZAS_UNIX` zostawia prawdziwe nadania od tej
+chwili do walidacji.
+
+```sh
+skimmer dataset-real --file 40m.cs16 --out dane_real --scp MASTER.SCP
+```
+
+Podpisy z dekodera bayesowskiego uczą sieć tego, co ten dekoder już dobrze
+czyta: na nagraniu z zawodów błąd sieci na prawdziwych sygnałach spadł z 8%
+do 2%, ale nie znalazła więcej stacji.
 
 ## Jak to działa
 

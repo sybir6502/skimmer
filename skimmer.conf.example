@@ -45,3 +45,6 @@ grid = KO02MF
 
 # DX cluster telnet port (0 = off)
 # telnet-port = 7300
+
+# Web dashboard port (0 = off)
+# http-port = 8080
