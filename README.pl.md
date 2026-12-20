@@ -459,7 +459,11 @@ for e in map(json.loads, open("dane/index.jsonl")):
 5. **Spoty** — znak jest zgłaszany po co najmniej 2 wystąpieniach w kontekście
    CQ/DE/TEST (albo 3 bez kontekstu). Warianty różniące się jednym znakiem od
    częstszego znaku są odrzucane. Ten sam znak jest zgłaszany ponownie po
-   10 minutach.
+   10 minutach. Spot dostaje znacznik `CQ` tylko dla stacji wołającej CQ
+   („CQ TEST SP5A”, „SP5A TEST”), i to wyraźnie częściej, niż dostaje raport;
+   stacja odpowiadająca („TEST LZ4A RV6HV”, „RV6HV 5NN 28”) dostaje `DE`.
+   Decyzja czeka na słowo po znaku, a spot `DE` jest raz powtarzany jako
+   `CQ`, jeśli stacja okaże się wołać CQ.
 
 ### Dekoder neuronowy (eksperymentalny)
 

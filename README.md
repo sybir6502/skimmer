@@ -512,7 +512,11 @@ be switched from the list in the top-right corner.
 5. **Spots** — a call is reported after at least 2 occurrences in a CQ/DE/TEST
    context (or 3 without context). Variants differing by one character from a
    more frequent call are rejected. The same call is reported again after
-   10 minutes.
+   10 minutes. A spot is marked `CQ` only for a station calling CQ (“CQ TEST
+   SP5A”, “SP5A TEST”) and clearly more often than it is given a report;
+   a station answering (“TEST LZ4A RV6HV”, “RV6HV 5NN 28”) is marked `DE`.
+   The decision waits for the word after the call, and a `DE` spot is sent
+   once more as `CQ` if the station turns out to be calling CQ.
 
 ## Diagnostics
 

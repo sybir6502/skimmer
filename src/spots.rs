@@ -102,7 +102,15 @@ pub struct CallTracker {
     /// Lowest character confidence of `partial`.
     partial_conf: f32,
     seen: HashMap<String, (u32, bool)>, // count, seen in CQ/DE/TEST context
+    /// Per call: readings as a calling station ("CQ TEST <CALL>",
+    /// "<CALL> TEST") and as a station being answered ("<CALL> 5NN 28").
+    role: HashMap<String, (u32, u32)>,
+    /// Call read last: its spot waits for the next word, which tells
+    /// whether it is calling CQ or being answered.
+    pending: Option<String>,
     spotted: HashMap<String, u64>,      // call -> last spot frame
+    /// Calls whose last spot was DE (not yet corrected to CQ).
+    spotted_de: std::collections::HashSet<String>,
 }
 
 pub struct Candidate {
@@ -172,39 +180,85 @@ impl CallTracker {
                 }
             }
             self.words.pop();
+            if self.pending.as_deref() == Some(prev.as_str()) {
+                self.pending = None;
+            }
             w = merged;
+        }
+        // A report right after a call: the station is being answered
+        // ("RV6HV 5NN 28"), a caller rather than the one calling CQ.
+        if is_report(&w)
+            && let Some(prev) = self.words.last().and_then(|p| as_callsign(p))
+        {
+            self.role.entry(prev).or_default().1 += 1;
         }
         // Context for the previous word: "<CALL> TEST", "<CALL> K"
         if CONTEXT_AFTER.contains(&w.as_str())
             && let Some(prev) = self.words.last().and_then(|p| as_callsign(p))
                 && let Some(e) = self.seen.get_mut(&prev) {
                     e.1 = true;
-                    let cq = w == "TEST" || w == "CQ";
-                    self.check(prev, cq, frame, respot, out);
+                    if w == "TEST" || w == "CQ" {
+                        self.role.entry(prev.clone()).or_default().0 += 1;
+                    }
+                    if self.pending.as_deref() != Some(prev.as_str()) {
+                        let cq = self.calls_cq(&prev);
+                        self.check(prev.clone(), cq, frame, respot, out);
+                    }
                 }
+        // The call read last is decided now, unless it is repeated.
+        if let Some(p) = self.pending.take() {
+            if as_callsign(&w).as_deref() == Some(p.as_str()) {
+                self.pending = Some(p);
+            } else {
+                let cq = self.calls_cq(&p);
+                self.check(p, cq, frame, respot, out);
+            }
+        }
         if let Some(call) = as_callsign(&w) {
             let ctx = self
                 .words
                 .last()
                 .map(|p| CONTEXT_BEFORE.contains(&p.as_str()))
                 .unwrap_or(false);
-            let cq = self
-                .words
-                .iter()
-                .rev()
-                .take(4)
-                .any(|p| p == "CQ" || p == "TEST");
             if sure {
+                // Calling CQ: the call follows CQ/TEST/QRZ, or DE after CQ
+                // ("CQ CQ DE SP5A"); a repeated call counts as its first.
+                let before = self.words.iter().rev().find(|p| **p != call).map(String::as_str);
+                // "YP5A TEST DL5NO": TEST ended YP5A's call, DL5NO answers.
+                let after_call = || {
+                    self.words.iter().rev().skip_while(|p| **p == call).nth(1).is_some_and(|p| as_callsign(p).is_some())
+                };
+                let cq_here = match before {
+                    Some("CQ" | "QRZ" | "QRZ?") => true,
+                    Some("TEST") => !after_call(),
+                    Some("DE") => self.words.iter().rev().take(4).any(|p| p == "CQ" || p == "TEST"),
+                    _ => false,
+                };
+                if cq_here {
+                    self.role.entry(call.clone()).or_default().0 += 1;
+                }
                 let e = self.seen.entry(call.clone()).or_insert((0, false));
                 e.0 += 1;
                 e.1 |= ctx;
-                self.check(call, cq, frame, respot, out);
+                if let Some(p) = self.pending.replace(call.clone())
+                    && p != call
+                {
+                    let cq = self.calls_cq(&p);
+                    self.check(p, cq, frame, respot, out);
+                }
             }
         }
         self.words.push(w);
         if self.words.len() > 16 {
             self.words.remove(0);
         }
+    }
+
+    /// The call is spotted as CQ when it was read calling (CQ, TEST) clearly
+    /// more often than being answered with a report.
+    fn calls_cq(&self, call: &str) -> bool {
+        let (cq, answered) = self.role.get(call).copied().unwrap_or_default();
+        cq > 2 * answered
     }
 
     fn check(&mut self, call: String, cq: bool, frame: u64, respot: u64, out: &mut Vec<Candidate>) {
@@ -217,14 +271,21 @@ impl CallTracker {
         if !ok {
             return;
         }
+        // A recent spot is not repeated, except once to correct DE to CQ
+        // when the station turns out to be calling CQ.
         if let Some(&last) = self.spotted.get(&call)
-            && frame.saturating_sub(last) < respot {
-                return;
-            }
+            && frame.saturating_sub(last) < respot
+            && !(cq && self.spotted_de.remove(&call))
+        {
+            return;
+        }
         if self.has_better_variant(&call, count) {
             return;
         }
         self.spotted.insert(call.clone(), frame);
+        if !cq {
+            self.spotted_de.insert(call.clone());
+        }
         out.push(Candidate { call, cq });
     }
 
@@ -267,6 +328,7 @@ impl CallTracker {
     /// reading can qualify again.
     pub fn forget_spot(&mut self, call: &str) {
         self.spotted.remove(call);
+        self.spotted_de.remove(call);
     }
 
     /// Most recently confirmed callsign on this channel.
@@ -276,6 +338,12 @@ impl CallTracker {
             .max_by_key(|(_, f)| **f)
             .map(|(c, _)| c.as_str())
     }
+}
+
+/// A signal report as sent in contests (5NN, 599, misread ENN or 5NT, or
+/// glued to the serial number: 5NN28).
+fn is_report(w: &str) -> bool {
+    ["5NN", "ENN", "5NT", "TNN", "55N", "599", "5N9"].iter().any(|r| w.starts_with(r)) || w == "5N"
 }
 
 /// Readings less certain than this do not count (neural decoder only).
@@ -376,6 +444,32 @@ mod tests {
         assert!(t.feed("CQ SP5ABC ", 10, 1000).is_empty());
         // A one-off misdecode of the same call is not spotted.
         assert!(t.feed("CQ SP5ABG SP5ABG SP5ABC ", 20, 1000).is_empty());
+    }
+
+    #[test]
+    fn callers_are_not_cq() {
+        let mut t = CallTracker::default();
+        let mut got = Vec::new();
+        for _ in 0..3 {
+            got.extend(t.feed("CQ TEST LZ4A TEST LZ4A RV6HV 5NN 28 TU LZ4A TEST RV6HV 5NN 28 ", 0, 1000));
+        }
+        let lz = got.iter().find(|c| c.call == "LZ4A").expect("LZ4A spotted");
+        assert!(lz.cq);
+        let rv = got.iter().find(|c| c.call == "RV6HV").expect("RV6HV spotted");
+        assert_eq!(got.iter().filter(|c| c.call == "RV6HV").count(), 1);
+        assert!(!rv.cq, "a caller given a report is not CQ");
+    }
+
+    #[test]
+    fn de_spot_corrected_to_cq() {
+        let mut t = CallTracker::default();
+        let mut got = t.feed("SP5ABC SP5ABC SP5ABC E ", 0, 1000);
+        assert_eq!(got.len(), 1);
+        assert!(!got[0].cq);
+        got = t.feed("CQ TEST SP5ABC SP5ABC TEST CQ TEST SP5ABC TEST ", 10, 1000);
+        assert_eq!(got.len(), 1);
+        assert!(got[0].cq);
+        assert!(t.feed("CQ TEST SP5ABC TEST ", 20, 1000).is_empty());
     }
 
     #[test]
