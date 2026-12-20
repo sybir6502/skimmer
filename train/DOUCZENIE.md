@@ -78,10 +78,11 @@ Douczanie od obecnego modelu:
 ```
 python train/train_cw.py --data dane dane_snr50 --out RC_model_snr50_big.cwnn ^
   --init RC_model_join_big.checkpoint --channels 128 ^
-  --dilations 1,2,4,8,16,1,2,4,8,16,1,2 --chunk-words 3 --join --no-amp --epochs 20
+  --dilations 1,2,4,8,16,32,1,2,4,8,16,32 --chunk-words 3 --join --no-amp --epochs 20
 ```
 
-(sprawdź `--dilations` i `--channels` z treningu `RC_model_join_big`, muszą
+(`RC_model_join_big`: 128 kanałów, rozszerzenia jak wyżej, zapisane w
+nagłówku pliku .cwnn; `--dilations` i `--channels` muszą
 się zgadzać z `--init`).
 
 ## 2. Wolne tempo (8–12 WPM)
@@ -111,6 +112,27 @@ python3 -I tools/rbn_eval.py --rbn ../2026-12-19_40m/rbn.txt --spots spots_nowy.
 
 Porównać z tabelą wyżej. Obiecujący model dostaje prefiks `RC_` i idzie przez
 Google Drive (zob. STATUS.md, „Modele: nazwy i obieg”).
+
+## 4. Dane z prawdziwych nagrań
+
+`skimmer dataset-real` tnie nagranie (`--record`) na nadawania i podpisuje
+je tekstem dekodera bayesowskiego. Zostają tylko pewne: każdy znak z
+pewnością co najmniej `--min-conf`, SNR co najmniej `--min-snr`, każde słowo
+ze słownika, liczba albo znak z MASTER.SCP, i co najmniej jeden znak z bazy.
+Kluczowanie jest nieznane (`keys.u8` = 255), więc `train_cw.py` liczy dla
+nich tylko stratę tekstu.
+
+```
+skimmer dataset-real --file iq.cs16 --out dane_real --scp MASTER.SCP
+python train/train_cw.py --data dane dane_real dane_real dane_real ^
+  --init RC_model_join_big.checkpoint --channels 128 ^
+  --dilations 1,2,4,8,16,32,1,2,4,8,16,32 --chunk-words 3 --join --no-amp ^
+  --epochs 4 --lr 5e-4 --val-after <unix> --out model_real.cwnn
+```
+
+`--val-after`: nadawania od tej chwili (czas UNIX) idą do walidacji, a po
+każdej epoce wypisuje się osobno CER na prawdziwych nagraniach.
+`--eval-only` liczy tylko CER modelu z `--init`.
 
 ## Później (nie teraz)
 

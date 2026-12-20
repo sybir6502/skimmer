@@ -188,9 +188,16 @@ class Data:
         if skipped:
             print(f"skipped {skipped} examples (too long or unknown characters)")
 
-    def split(self, every):
-        val = [i for i, it in enumerate(self.items) if it[4]["id"] % every == 0]
-        train = [i for i, it in enumerate(self.items) if it[4]["id"] % every != 0]
+    def split(self, every, val_after=None):
+        """Validation: every n-th example by id; with val_after, also every
+        real-recording example from that unix time on (and none before), so
+        that the network is checked on minutes of the band it never heard."""
+        def is_val(e):
+            if val_after is not None and "unix" in e:
+                return e["unix"] >= val_after
+            return e["id"] % every == 0
+        val = [i for i, it in enumerate(self.items) if is_val(it[4])]
+        train = [i for i, it in enumerate(self.items) if not is_val(it[4])]
         return train, val
 
     def add_joins(self, idx, max_frames, seed):
@@ -404,6 +411,8 @@ def main():
     ap.add_argument("--join", action="store_true", help="add pairs of transmissions separated by a long pause (teaches the space between them)")
     ap.add_argument("--min-snr", type=float, default=None, help="use only examples with at least this SNR in dB (curriculum: start clean)")
     ap.add_argument("--init", default=None, help="start from the weights in this checkpoint (fresh optimizer and schedule)")
+    ap.add_argument("--val-after", type=float, default=None, help="real recordings: validate on examples from this unix time on, train on those before")
+    ap.add_argument("--eval-only", action="store_true", help="only report the CER of --init on all of --data (no training)")
     ap.add_argument("--no-amp", action="store_true", help="train in fp32 on GPU (faster on cards without fast fp16, e.g. GTX 10xx)")
     args = ap.parse_args()
 
@@ -419,7 +428,7 @@ def main():
     batch_frames = args.batch_frames or (1_500_000 if device.type == "cuda" else 100_000)
 
     data = Data(args.data, int(args.max_seconds * 391), args.min_snr, args.chunk_words)
-    train, val = data.split(args.val_every)
+    train, val = data.split(args.val_every, args.val_after)
     if args.join:
         max_frames = int(args.max_seconds * 391)
         train += data.add_joins(train, max_frames, args.seed)
@@ -431,6 +440,13 @@ def main():
         model.load_state_dict(torch.load(args.init, map_location=device)["model"])
         print(f"initialized from {args.init}")
     print(f"parameters: {sum(p.numel() for p in model.parameters()):,}")
+    if args.eval_only:
+        every = val if args.val_after is not None else list(range(len(data.items)))
+        cer, ex = evaluate(model, data, every, device, batch_frames)
+        print(f"CER {cer:.3f} on {len(every)} examples")
+        for ref, hyp in ex:
+            print(f"   sent: {ref}\n    got: {hyp}")
+        return 0
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-2)
     steps_per_epoch = len(data.batches(train, batch_frames, False))
     total = args.steps or steps_per_epoch * args.epochs
@@ -460,7 +476,10 @@ def main():
             lp = F.log_softmax(logits.float(), dim=1).permute(2, 0, 1)  # (T, B, V)
             loss_ctc = ctc(lp, targets, olens, tlens)
             mask = torch.arange(kd.shape[1], device=device)[None, :] < olens.to(device)[:, None]
-            loss_key = F.binary_cross_entropy_with_logits(keylog[:, 0].float()[mask], kd[mask])
+            # real recordings (`skimmer dataset-real`) have no key track: 255 = unknown
+            mask = mask & (kd <= 1)
+            loss_key = (F.binary_cross_entropy_with_logits(keylog[:, 0].float()[mask], kd[mask])
+                        if mask.any() else torch.zeros((), device=device))
             loss = loss_ctc + 0.5 * loss_key
             opt.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
@@ -479,6 +498,11 @@ def main():
                 break
         cer, ex = evaluate(model, data, val, device, batch_frames)
         print(f"epoch {epoch + 1}: validation CER {cer:.3f}")
+        val_real = [i for i in val if data.items[i][4].get("real")]
+        if val_real and len(val_real) < len(val):
+            cer_real, ex_real = evaluate(model, data, val_real, device, batch_frames)
+            print(f"   real recordings: CER {cer_real:.3f} ({len(val_real)} examples)")
+            ex = ex[:2] + ex_real[:3]
         for ref, hyp in ex:
             print(f"   sent: {ref}\n    got: {hyp}")
         if cer < best:

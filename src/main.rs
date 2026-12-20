@@ -2,6 +2,7 @@ mod analyzer;
 mod bayes;
 mod bench;
 mod dataset;
+mod dataset_real;
 mod cluster;
 mod cat;
 mod config;
@@ -67,6 +68,8 @@ enum Cmd {
     Bench(BenchArgs),
     /// Write training data for a neural decoder
     Dataset(DatasetArgs),
+    /// Training data from a real recording, labelled by the Bayesian decoder
+    DatasetReal(DatasetRealArgs),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -419,6 +422,28 @@ struct DatasetArgs {
     threads: usize,
 }
 
+#[derive(Args, Debug)]
+struct DatasetRealArgs {
+    /// Recording made with --record (cs16 with a .meta file beside it)
+    #[arg(long)]
+    file: PathBuf,
+    /// Output directory
+    #[arg(short, long)]
+    out: PathBuf,
+    /// Width of the decoded band [kHz]
+    #[arg(long, default_value_t = 60.0)]
+    span: f64,
+    /// Keep a transmission only if every character was read with at least this confidence
+    #[arg(long, default_value_t = 0.5)]
+    min_conf: f32,
+    /// Lowest SNR of a kept transmission [dB]
+    #[arg(long, default_value_t = 6.0, allow_hyphen_values = true)]
+    min_snr: f32,
+    /// Callsign database (MASTER.SCP): every callsign of a label must be in it
+    #[arg(long)]
+    scp: PathBuf,
+}
+
 fn threads(n: usize) -> usize {
     if n > 0 {
         n
@@ -714,6 +739,12 @@ fn run(cli: Cli) -> Result<()> {
             };
             print!("{}", bench::run(&cfg, b.json.as_deref())?);
             Ok(())
+        }
+        Some(Cmd::DatasetReal(d)) => {
+            let n = anyhow::Context::with_context(spots::load_scp(&d.scp), || d.scp.display().to_string())?;
+            eprintln!("MASTER.SCP: {n} calls");
+            let cfg = dataset_real::RealCfg { span_hz: d.span * 1e3, min_conf: d.min_conf, min_snr: d.min_snr };
+            dataset_real::run(&d.file, &d.out, &cfg)
         }
         Some(Cmd::Dataset(d)) => {
             let cfg = dataset::DatasetCfg {

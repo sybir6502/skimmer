@@ -66,7 +66,7 @@ fn random_words(rng: &mut Rng) -> String {
     w.join(" ")
 }
 
-fn f16_bits(x: f32) -> u16 {
+pub(crate) fn f16_bits(x: f32) -> u16 {
     let b = x.to_bits();
     let sign = ((b >> 16) & 0x8000) as u16;
     let x = x.abs();

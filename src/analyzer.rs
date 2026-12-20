@@ -55,6 +55,86 @@ struct Channel {
     idle: u64,
     /// Inputs not decoded yet (see `Analyzer::run_channels`).
     queue: Vec<Inp>,
+    /// Training data from real signals (`skimmer dataset-real`).
+    hv: Option<Harvest>,
+}
+
+/// One transmission of a channel, read by the Bayesian decoder: training
+/// data for the neural decoder from a real recording.
+pub struct Harvested {
+    /// Neural input (capped as when decoding), from a little before the
+    /// first element to a little after the last.
+    pub features: Vec<[Complex32; 3]>,
+    pub text: String,
+    /// Lowest confidence of a character of `text`.
+    pub min_conf: f32,
+    /// Analyzer frame of the first feature.
+    pub frame: u64,
+    pub bin: usize,
+    pub snr_db: f32,
+    pub wpm: f32,
+}
+
+/// A channel cut into transmissions: runs of keying separated by
+/// `HV_GAP_S` of silence (frame log-likelihood below zero).
+#[derive(Default)]
+struct Harvest {
+    buf: std::collections::VecDeque<[Complex32; 3]>,
+    in_tx: bool,
+    on_run: u32,
+    off_run: u32,
+    text: String,
+    min_conf: f32,
+    start: u64,
+    out: Vec<Harvested>,
+}
+
+const HV_PRE_S: f32 = 0.3;
+const HV_GAP_S: f32 = 1.2;
+const HV_MAX_S: f32 = 40.0;
+
+impl Harvest {
+    /// One frame: the neural input `v`, whether the key looks down, and the
+    /// text the Bayesian decoder committed in it.
+    fn frame(&mut self, fr: f32, frame: u64, v: [Complex32; 3], keyed: bool, text: &str, conf: &[f32], ch: (usize, f32, f32)) {
+        let pre = (HV_PRE_S * fr) as usize;
+        self.buf.push_back(v);
+        if !self.in_tx {
+            while self.buf.len() > pre {
+                self.buf.pop_front();
+            }
+            self.on_run = if keyed { self.on_run + 1 } else { 0 };
+            if self.on_run >= 3 {
+                self.in_tx = true;
+                self.off_run = 0;
+                self.start = frame + 1 - self.buf.len() as u64;
+                self.text.clear();
+                self.min_conf = 1.0;
+            }
+            return;
+        }
+        self.text.push_str(text);
+        for (c, &p) in text.chars().zip(conf) {
+            if c != ' ' {
+                self.min_conf = self.min_conf.min(p);
+            }
+        }
+        self.off_run = if keyed { 0 } else { self.off_run + 1 };
+        if self.off_run as f32 >= HV_GAP_S * fr {
+            let keep = (self.buf.len() - self.off_run as usize + pre).min(self.buf.len());
+            let features: Vec<_> = self.buf.drain(..).take(keep).collect();
+            let text = self.text.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !text.is_empty() {
+                self.out.push(Harvested { features, text, min_conf: self.min_conf, frame: self.start, bin: ch.0, snr_db: ch.1, wpm: ch.2 });
+            }
+            self.in_tx = false;
+            self.on_run = 0;
+        } else if self.buf.len() as f32 > HV_MAX_S * fr {
+            self.buf.clear(); // too long for training: drop it
+            self.in_tx = false;
+            self.on_run = 0;
+        }
+    }
 }
 
 /// Frames of input a channel collects before it is decoded.
@@ -79,6 +159,7 @@ type RunOut = (Vec<(usize, Candidate, f32, f32)>, bool);
 /// What every channel's decoding needs from the analyzer.
 struct Ctx<'a> {
     neural: Option<&'a Arc<neural::Model>>,
+    fr: f32,
     respot: u64,
     idle_frames: f32,
 }
@@ -166,11 +247,18 @@ impl Channel {
                 for s in self.dec.segs.as_mut().map(std::mem::take).unwrap_or_default() {
                     b.feed(s);
                 }
+                let mut keyed = false;
                 for f in self.dec.frames.as_mut().map(std::mem::take).unwrap_or_default() {
+                    keyed |= crate::bayes::frame_llr(f) > 0.0;
                     b.feed_frame(f);
                 }
                 b.tick(self.dec.space_run());
                 let (t, conf) = b.take_new_conf();
+                if let (Some(hv), Some(v)) = (self.hv.as_mut(), inp.nn) {
+                    let a = 10f32.powf(-(level - NN_MAX_LEVEL_DB).max(0.0) / 20.0);
+                    let ch = (self.bin, self.dec.snr_db(), self.dec.wpm());
+                    hv.frame(ctx.fr, inp.frame, v.map(|x| x * a), keyed, &t, &conf, ch);
+                }
                 if !t.is_empty() {
                     cands = self.calls.feed_conf(&t, Some(&conf), inp.frame, ctx.respot);
                 }
@@ -272,6 +360,10 @@ pub struct Analyzer {
     rho: Vec<f32>,
     noise_half_win: usize,
     pub tap: Option<Tap>,
+    /// Cut every channel into transmissions read by the Bayesian decoder
+    /// (`harvested`), for `skimmer dataset-real`.
+    pub harvest: bool,
+    pub harvested: Vec<Harvested>,
     /// Keep the views of removed channels in `retired` (for evaluation).
     pub keep_retired: bool,
     pub retired: Vec<ChannelView>,
@@ -348,6 +440,8 @@ impl Analyzer {
             rho,
             noise_half_win: NOISE_HALF_WIN,
             tap: None,
+            harvest: false,
+            harvested: Vec::new(),
             keep_retired: false,
             retired: Vec::new(),
             memory: Vec::new(),
@@ -459,7 +553,7 @@ impl Analyzer {
 
         // Decoders. Each channel's inputs are queued and the channels are
         // decoded in parallel every `BATCH` frames (before `detect`).
-        let nn_on = self.neural.is_some();
+        let nn_on = self.neural.is_some() || self.harvest;
         let log_on = conf_log().is_some();
         let now = if log_on { self.time_now() } else { 0.0 };
         for i in 0..self.channels.len() {
@@ -484,6 +578,7 @@ impl Analyzer {
     fn run_channels(&mut self) {
         let ctx = Ctx {
             neural: self.neural.as_ref(),
+            fr: self.fr,
             respot: (self.fr * 600.0) as u64,
             idle_frames: IDLE_SECONDS * self.fr,
         };
@@ -517,8 +612,11 @@ impl Analyzer {
         }
         let mut new_spots = Vec::new();
         let mut keep = Vec::with_capacity(n);
-        for (c, (spots, retire)) in std::mem::take(&mut self.channels).into_iter().zip(res) {
+        for (mut c, (spots, retire)) in std::mem::take(&mut self.channels).into_iter().zip(res) {
             new_spots.extend(spots);
+            if let Some(hv) = c.hv.as_mut() {
+                self.harvested.append(&mut hv.out);
+            }
             if retire {
                 if self.keep_retired {
                     let v = self.view(&c);
@@ -687,6 +785,7 @@ impl Analyzer {
                 log_word: (String::new(), 1.0),
                 idle: 0,
                 queue: Vec::with_capacity(BATCH as usize),
+                hv: self.harvest.then(Harvest::default),
             });
             self.next_id += 1;
         }
