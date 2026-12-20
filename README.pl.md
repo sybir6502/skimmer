@@ -178,8 +178,16 @@ target/release/skimmer --source hl2 --hl2-addr 192.168.1.21 --freq 3530
 * Wyjścia open collector są ustawiane według pasma dla **płytki filtrów N2ADR**
   (filtr dolnoprzepustowy i górnoprzepustowy 3 MHz, te same bity co w Quisku);
   `--hl2-no-filters` je wyłącza.
-* Używany jest tylko odbiornik 1. Skimmer nigdy nie kluczuje radia: MOX jest
-  wyłączony, a poziom wysterowania TX wynosi 0.
+* `--bands 7028,14035,18085,21035` (w `skimmer decode`) dekoduje do czterech
+  pasm naraz, każde na osobnym odbiorniku; spoty ze wszystkich pasm idą na
+  ten sam port telnetu, a SETT podaje wszystkie segmenty. Filtr N2ADR jest
+  dobierany do najwyższego pasma (odbiorniki go dzielą), a `--record` jest
+  pomijane. Radio wysyła wtedy ok. 40 Mbit/s przy 192 kHz albo 10 Mbit/s z
+  `--rate 48000 --span 40`: za dużo dla większości VPN-ów, więc skimmer
+  powinien działać przy radiu, a zdalnie wystarczy port telnetu. GUI nadal
+  pokazuje jedno pasmo.
+* Poza tym używany jest tylko odbiornik 1. Skimmer nigdy nie kluczuje radia:
+  MOX jest wyłączony, a poziom wysterowania TX wynosi 0.
 * Z radia może naraz odbierać tylko jeden program; jeśli jest zajęte, najpierw
   zamknij inny program (SparkSDR, Quisk, …).
 

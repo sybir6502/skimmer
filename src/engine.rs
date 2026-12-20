@@ -66,10 +66,18 @@ pub struct Engine {
 }
 
 impl Engine {
-    pub fn start(
+    pub fn start(cfg: EngineConfig, shared: Arc<Mutex<Shared>>, spot_tx: Option<Sender<Spot>>) -> Result<Engine> {
+        Self::start_with(cfg, shared, spot_tx, None)
+    }
+
+    /// As `start`, reading `reader` (already open, delivering `cfg.format`
+    /// at `cfg.rate`, tuned to `cfg.band_center_hz`) instead of opening
+    /// `cfg.source`: one receiver of several on a Hermes Lite 2.
+    pub fn start_with(
         cfg: EngineConfig,
         shared: Arc<Mutex<Shared>>,
         spot_tx: Option<Sender<Spot>>,
+        reader: Option<Box<dyn Read + Send>>,
     ) -> Result<Engine> {
         let mut cfg = cfg;
         // Audio from a transceiver: fixed rate and width, frequency from CAT.
@@ -112,7 +120,10 @@ impl Engine {
                 ]
             ));
         }
-        let src = source::open(&cfg.source, cfg.rate, tune_hz)?;
+        let src = match reader {
+            Some(reader) => source::OpenSource { reader, child: None },
+            None => source::open(&cfg.source, cfg.rate, tune_hz)?,
+        };
         let stop = Arc::new(AtomicBool::new(false));
         let child = Arc::new(Mutex::new(None));
         let mut threads = Vec::new();

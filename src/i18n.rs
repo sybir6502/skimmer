@@ -101,6 +101,7 @@ pub enum M {
     ArgFormat,
     ArgRate,
     ArgFreq,
+    ArgBands,
     ArgSpan,
     ArgInputCenter,
     ArgLna,
@@ -527,6 +528,15 @@ fn table(m: M) -> [&'static str; 7] {
             "Centro de la banda decodificada [kHz]",
             "Центр декодованої смуги [кГц]",
             "Središte dekodiranog pojasa [kHz]",
+        ],
+        ArgBands => [
+            "Hermes Lite 2: decode up to 4 bands at once, one receiver each: centres [kHz], comma-separated (replaces --freq)",
+            "Hermes Lite 2: do 4 pasm naraz, każde na osobnym odbiorniku: środki [kHz] po przecinku (zamiast --freq)",
+            "Hermes Lite 2: fino a 4 bande insieme, un ricevitore ciascuna: centri [kHz] separati da virgole (al posto di --freq)",
+            "Hermes Lite 2: bis zu 4 Bänder gleichzeitig, je ein Empfänger: Mitten [kHz], durch Kommas getrennt (statt --freq)",
+            "Hermes Lite 2: hasta 4 bandas a la vez, un receptor cada una: centros [kHz] separados por comas (en lugar de --freq)",
+            "Hermes Lite 2: до 4 смуг одночасно, кожна на окремому приймачі: центри [кГц] через кому (замість --freq)",
+            "Hermes Lite 2: do 4 pojasa odjednom, svaki na svom prijemniku: središta [kHz] odvojena zarezom (umjesto --freq)",
         ],
         ArgSpan => [
             "Width of the decoded band [kHz]",

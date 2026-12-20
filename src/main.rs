@@ -102,6 +102,9 @@ pub struct RunArgs {
     /// Centre of the decoded band [kHz]
     #[arg(long, default_value_t = 7020.0)]
     pub freq: f64,
+    /// Hermes Lite 2: band centres [kHz], one receiver each (up to 4)
+    #[arg(long, value_delimiter = ',')]
+    pub bands: Vec<f64>,
     /// Width of the decoded band [kHz]
     #[arg(long, default_value_t = 50.0)]
     pub span: f64,
@@ -563,6 +566,7 @@ fn localize_run_args(cmd: clap::Command) -> clap::Command {
             "format" => M::ArgFormat,
             "rate" => M::ArgRate,
             "freq" => M::ArgFreq,
+            "bands" => M::ArgBands,
             "span" => M::ArgSpan,
             "input_center" => M::ArgInputCenter,
             "lna" => M::ArgLna,
@@ -731,6 +735,62 @@ fn run(cli: Cli) -> Result<()> {
     }
 }
 
+/// Live decoding of several bands on a Hermes Lite 2, one receiver and one
+/// engine each; the spots of all go to the same printer and cluster.
+fn decode_bands(
+    r: RunArgs,
+    cfg: engine::EngineConfig,
+    stx: crossbeam_channel::Sender<spots::Spot>,
+    printer: std::thread::JoinHandle<()>,
+    cluster: Option<cluster::Cluster>,
+) -> Result<()> {
+    let SourceKind::Hl2(hl2_cfg) = &cfg.source else { unreachable!() };
+    let freqs: Vec<f64> = r.bands.iter().map(|f| f * 1e3).collect();
+    let (streams, dev) = hl2::open_multi(hl2_cfg, cfg.rate, &freqs)?;
+    eprintln!("HL2: {}", dev.describe());
+    let mut engines = Vec::new();
+    let mut shareds = Vec::new();
+    for (f, s) in freqs.iter().zip(streams) {
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let mut c = cfg.clone();
+        c.band_center_hz = *f;
+        c.input_center_hz = *f;
+        c.record = None;
+        engines.push(Engine::start_with(c, shared.clone(), Some(stx.clone()), Some(Box::new(s)))?);
+        eprintln!("{}", shared.lock().unwrap().status);
+        shareds.push(shared);
+    }
+    drop(stx);
+    let segments = |shareds: &[Arc<Mutex<Shared>>]| {
+        if let Some(c) = &cluster {
+            c.set_segments(shareds.iter().map(|s| s.lock().unwrap().freq_range).collect());
+        }
+    };
+    segments(&shareds);
+    interrupt::install();
+    let mut ticks = 0u32;
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        if interrupt::requested() || shareds.iter().any(|s| s.lock().unwrap().finished) {
+            for e in engines {
+                e.stop();
+            }
+            let _ = printer.join();
+            return Ok(());
+        }
+        ticks += 1;
+        if ticks % 100 != 0 {
+            continue;
+        }
+        segments(&shareds);
+        for (f, s) in r.bands.iter().zip(&shareds) {
+            let sh = s.lock().unwrap();
+            let load = format!("{:.0}", sh.dsp_load * 100.0);
+            eprintln!("{f:.1} kHz: {}  {}", tf(M::LiveSummary, &[&sh.channels.len(), &load]), sh.status);
+        }
+    }
+}
+
 /// Ctrl-C / SIGTERM sets a flag instead of killing the process.
 mod interrupt {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -775,6 +835,7 @@ fn decode(r: RunArgs) -> Result<()> {
     };
     let mycall = format!("{}-#", r.mycall.to_uppercase());
     let cluster_seg = cluster.clone();
+    let cluster_bands = cluster.clone();
     let set_segment = |sh: &Shared| {
         if let Some(c) = &cluster_seg {
             c.set_segment(sh.freq_range.0, sh.freq_range.1);
@@ -788,6 +849,12 @@ fn decode(r: RunArgs) -> Result<()> {
             }
         }
     });
+    if r.bands.len() > 1 || (r.bands.len() == 1 && r.source == SourceArg::Hl2) {
+        anyhow::ensure!(r.source == SourceArg::Hl2, "--bands: --source hl2 only");
+        anyhow::ensure!(r.bands.len() <= hl2::MAX_RX, "--bands: at most {} bands", hl2::MAX_RX);
+        drop(cluster_seg);
+        return decode_bands(r, cfg, stx, printer, cluster_bands);
+    }
     let engine = Engine::start(cfg, shared.clone(), Some(stx))?;
     set_segment(&shared.lock().unwrap());
     eprintln!("{}", shared.lock().unwrap().status);
@@ -805,7 +872,7 @@ fn decode(r: RunArgs) -> Result<()> {
                 return Ok(());
             }
             ticks += 1;
-            if ticks % 100 != 0 {
+            if !ticks.is_multiple_of(100) {
                 continue;
             }
             let sh = shared.lock().unwrap();

@@ -349,6 +349,16 @@ przejść 11,5 s, LLR 2,4 s, commit 2 s. Sortowanie indeksów zamiast hipotez
 nic nie dało; następny krok to mniej hipotez do przycięcia (scalanie list
 już posortowanych, tańszy `key`) albo mniejsza wiązka.
 
+### Kilka odbiorników HL2 (2026-12-20)
+
+`skimmer decode --source hl2 --bands 7028,14035,18085,21035`: do 4 odbiorników
+(rejestr 0x00 C4 bity 5:3, częstotliwości w 0x02–0x05, 19 próbek na ramkę
+przy 4 RX), wątek `hl2` rozdziela I/Q na strumienie, jeden silnik na pasmo.
+Test na żywo (13:11 UTC, 60 kHz na pasmo, 192 kHz): wszystkie cztery pasma
+dekodują, obciążenie DSP 17–38% na pasmo na i5-6300U, SIGTERM zatrzymuje
+wszystko. Brakuje: GUI (wybór pasma, kilka wodospadów), `--record` dla wielu
+pasm, ustawienia w pliku konfiguracyjnym.
+
 ## Zadania na przyszłość
 
 0. **Pokrycie:** wołający na częstotliwości prowadzącego (dekodowani, ale

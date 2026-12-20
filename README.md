@@ -177,8 +177,16 @@ target/release/skimmer --source hl2 --hl2-addr 192.168.1.21 --freq 3530
 * The open-collector outputs are set by band for the **N2ADR filter board**
   (low-pass filter and the 3 MHz high-pass, the same bits as Quisk uses);
   `--hl2-no-filters` leaves them off.
-* Only receiver 1 is used. The skimmer never keys the radio: MOX stays off and
-  the TX drive level at 0.
+* `--bands 7028,14035,18085,21035` (with `skimmer decode`) decodes up to
+  four bands at once, one receiver each; spots of all bands go to the same
+  telnet port, and SETT lists every segment. The N2ADR filter is the one the
+  highest band needs (the receivers share it), and `--record` is ignored.
+  The radio then sends about 40 Mbit/s at 192 kHz, or 10 Mbit/s with
+  `--rate 48000 --span 40`: too much for most VPNs, so run the skimmer next
+  to the radio and reach only its telnet port remotely. The GUI still shows
+  one band.
+* Otherwise only receiver 1 is used. The skimmer never keys the radio: MOX
+  stays off and the TX drive level at 0.
 * Only one program can receive from the radio at a time; if it is busy, close
   the other program (SparkSDR, Quisk, …) first.
 

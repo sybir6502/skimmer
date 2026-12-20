@@ -231,6 +231,11 @@ impl Cluster {
         }
     }
 
+    /// Set every frequency range decoded (Hz), one per band.
+    pub fn set_segments(&self, segs: Vec<(f64, f64)>) {
+        *self.0.segments.lock().unwrap() = segs;
+    }
+
     /// CW Skimmer's answer to SETT: validation level and skimmed segments.
     fn sett(&self) -> String {
         let segs = self.0.segments.lock().unwrap();
