@@ -49,6 +49,45 @@ struct Channel {
     /// Word in progress for `SKIMMER_CONF_LOG`: text, lowest confidence.
     log_word: (String, f32),
     idle: u64,
+    /// Inputs not decoded yet (see `Analyzer::run_channels`).
+    queue: Vec<Inp>,
+}
+
+/// Frames of input a channel collects before it is decoded.
+const BATCH: u64 = 16;
+
+/// One frame of a channel's input.
+struct Inp {
+    z: Complex32,
+    noise: f32,
+    /// Detection score at or above `IDLE_SCORE`.
+    active: bool,
+    /// Neural input before the level cap.
+    nn: Option<[Complex32; 3]>,
+    /// For `SKIMMER_CONF_LOG`: time, frequency.
+    log: Option<(f64, f64)>,
+    frame: u64,
+}
+
+/// A channel's spots (bin, call, SNR, WPM) and whether it is to be dropped.
+type RunOut = (Vec<(usize, Candidate, f32, f32)>, bool);
+
+/// What every channel's decoding needs from the analyzer.
+struct Ctx<'a> {
+    neural: Option<&'a Arc<neural::Model>>,
+    respot: u64,
+    idle_frames: f32,
+}
+
+fn threads() -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| {
+        std::env::var("SKIMMER_THREADS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1))
+            .max(1)
+    })
 }
 
 static BAYES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -102,6 +141,70 @@ impl Channel {
     /// this kept nearly all of the network's extra stations and dropped
     /// most of its misreads (spots of one decoder alone: 62% / 55% of RBN's
     /// stations, both with this check: 69%, at nearly the classic precision).
+    /// Decode the queued inputs. Returns the spots and whether the channel
+    /// went quiet and is to be dropped.
+    fn run(&mut self, ctx: &Ctx) -> RunOut {
+        let mut out = Vec::new();
+        let mut retire = false;
+        let queue = std::mem::take(&mut self.queue);
+        for inp in &queue {
+            let level = self.dec.level_db();
+            if inp.active {
+                self.idle = 0;
+            } else {
+                self.idle += 1;
+            }
+            retire = self.idle as f32 > ctx.idle_frames;
+            self.dec.process(inp.z, inp.noise);
+            let txt = self.dec.take_new();
+            let mut cands = Vec::new();
+            if let Some(b) = self.bayes.as_mut() {
+                for s in self.dec.segs.as_mut().map(std::mem::take).unwrap_or_default() {
+                    b.feed(s);
+                }
+                for f in self.dec.frames.as_mut().map(std::mem::take).unwrap_or_default() {
+                    b.feed_frame(f);
+                }
+                b.tick(self.dec.space_run());
+                let (t, conf) = b.take_new_conf();
+                if !t.is_empty() {
+                    cands = self.calls.feed_conf(&t, Some(&conf), inp.frame, ctx.respot);
+                }
+            } else if !txt.is_empty() {
+                cands = self.calls.feed(&txt, inp.frame, ctx.respot);
+                for c in &cands {
+                    // The network's tracker need not spot it again.
+                    self.nn_calls.mark_spotted(&c.call, inp.frame);
+                }
+            }
+            if let (Some(m), Some(v)) = (ctx.neural, inp.nn) {
+                let a = 10f32.powf(-(level - NN_MAX_LEVEL_DB).max(0.0) / 20.0);
+                if let Some(st) = self.nn.as_mut() {
+                    st.push(m, v.map(|x| x * a));
+                    if retire {
+                        st.flush(m);
+                    }
+                    let (t, conf) = st.take_new_conf();
+                    if let (Some((now, f)), Some(log)) = (inp.log, conf_log()) {
+                        log_words(log, now, f, &t, &conf, &mut self.log_word);
+                    }
+                    if !t.is_empty() {
+                        cands.extend(self.feed_nn(&t, Some(&conf), inp.frame, ctx.respot));
+                    }
+                }
+            }
+            for c in cands {
+                out.push((self.bin, c, self.dec.snr_db(), self.dec.wpm()));
+            }
+            if retire {
+                break;
+            }
+        }
+        self.queue = queue;
+        self.queue.clear();
+        (out, retire)
+    }
+
     fn feed_nn(&mut self, txt: &str, conf: Option<&[f32]>, frame: u64, respot: u64) -> Vec<Candidate> {
         let mut out = Vec::new();
         for c in self.nn_calls.feed_conf(txt, conf, frame, respot) {
@@ -349,72 +452,78 @@ impl Analyzer {
             self.wf_acc.iter_mut().for_each(|v| *v = -100.0);
         }
 
-        // Decoders
-        let respot = (self.fr * 600.0) as u64;
-        let mut new_spots = Vec::new();
-        let mut i = 0;
-        while i < self.channels.len() {
+        // Decoders. Each channel's inputs are queued and the channels are
+        // decoded in parallel every `BATCH` frames (before `detect`).
+        let nn_on = self.neural.is_some();
+        let log_on = conf_log().is_some();
+        let now = if log_on { self.time_now() } else { 0.0 };
+        for i in 0..self.channels.len() {
             let bin = self.channels[i].bin;
-            let z = self.bin_value(bin);
-            let level = self.channels[i].dec.level_db();
-            let nn_in = self.neural.is_some().then(|| self.nn_input_capped(bin, level));
-            let log_freq = conf_log().map(|_| self.refined_freq(bin));
-            let now = if log_freq.is_some() { self.time_now() } else { 0.0 };
-            let ch = &mut self.channels[i];
-            if self.score[ch.bin] < IDLE_SCORE {
-                ch.idle += 1;
-            } else {
-                ch.idle = 0;
-            }
-            let retire = ch.idle as f32 > IDLE_SECONDS * self.fr;
-            ch.dec.process(z, self.noise_lin[ch.bin]);
-            let txt = ch.dec.take_new();
-            let mut cands = Vec::new();
-            if let Some(b) = ch.bayes.as_mut() {
-                for s in ch.dec.segs.as_mut().map(std::mem::take).unwrap_or_default() {
-                    b.feed(s);
-                }
-                for f in ch.dec.frames.as_mut().map(std::mem::take).unwrap_or_default() {
-                    b.feed_frame(f);
-                }
-                b.tick(ch.dec.space_run());
-                let (t, conf) = b.take_new_conf();
-                if !t.is_empty() {
-                    cands = ch.calls.feed_conf(&t, Some(&conf), self.frame, respot);
-                }
-            } else if !txt.is_empty() {
-                cands = ch.calls.feed(&txt, self.frame, respot);
-                for c in &cands {
-                    // The network's tracker need not spot it again.
-                    ch.nn_calls.mark_spotted(&c.call, self.frame);
-                }
-            }
-            if let (Some(st), Some(m), Some(v)) = (ch.nn.as_mut(), self.neural.as_ref(), nn_in) {
-                st.push(m, v);
-                if retire {
-                    st.flush(m);
-                }
-                let (t, conf) = st.take_new_conf();
-                if let (Some(f), Some(log)) = (log_freq, conf_log()) {
-                    log_words(log, now, f, &t, &conf, &mut ch.log_word);
-                }
-                if !t.is_empty() {
-                    cands.extend(ch.feed_nn(&t, Some(&conf), self.frame, respot));
-                }
-            }
-            for c in cands {
-                new_spots.push((ch.bin, c, ch.dec.snr_db(), ch.dec.wpm()));
-            }
+            let inp = Inp {
+                z: self.bin_value(bin),
+                noise: self.noise_lin[bin],
+                active: self.score[bin] >= IDLE_SCORE,
+                nn: nn_on.then(|| self.nn_input(bin)),
+                log: log_on.then(|| (now, self.refined_freq(bin))),
+                frame: self.frame,
+            };
+            self.channels[i].queue.push(inp);
+        }
+        if self.frame.is_multiple_of(BATCH) {
+            self.run_channels();
+        }
+    }
+
+    /// Decode the queued inputs of every channel, in parallel; spot what
+    /// they found and drop the channels that went quiet.
+    fn run_channels(&mut self) {
+        let ctx = Ctx {
+            neural: self.neural.as_ref(),
+            respot: (self.fr * 600.0) as u64,
+            idle_frames: IDLE_SECONDS * self.fr,
+        };
+        let n = self.channels.len();
+        let threads = threads().min(n.div_ceil(4)).max(1);
+        let mut res: Vec<RunOut> = Vec::with_capacity(n);
+        if threads <= 1 {
+            res.extend(self.channels.iter_mut().map(|ch| ch.run(&ctx)));
+        } else {
+            // Channels differ a lot in cost: threads take them one by one.
+            let work = std::sync::Mutex::new(self.channels.iter_mut().enumerate());
+            let (ctx, work) = (&ctx, &work);
+            let mut got: Vec<(usize, RunOut)> = std::thread::scope(|sc| {
+                let hs: Vec<_> = (0..threads)
+                    .map(|_| {
+                        sc.spawn(move || {
+                            let mut v = Vec::new();
+                            loop {
+                                let next = work.lock().unwrap().next();
+                                let Some((i, ch)) = next else { break };
+                                v.push((i, ch.run(ctx)));
+                            }
+                            v
+                        })
+                    })
+                    .collect();
+                hs.into_iter().flat_map(|h| h.join().expect("channel decoder panicked")).collect()
+            });
+            got.sort_unstable_by_key(|g| g.0);
+            res.extend(got.into_iter().map(|g| g.1));
+        }
+        let mut new_spots = Vec::new();
+        let mut keep = Vec::with_capacity(n);
+        for (c, (spots, retire)) in std::mem::take(&mut self.channels).into_iter().zip(res) {
+            new_spots.extend(spots);
             if retire {
-                let c = self.channels.swap_remove(i);
                 if self.keep_retired {
                     let v = self.view(&c);
                     self.retired.push(v);
                 }
             } else {
-                i += 1;
+                keep.push(c);
             }
         }
+        self.channels = keep;
         // A neighbouring channel (the same signal split in two, or
         // the station's own frequency next to a caller) that read a better
         // variant of the call cancels the spot: HA1DA next to HA1DAE.
@@ -553,6 +662,7 @@ impl Analyzer {
                 nn_calls: CallTracker::default(),
                 log_word: (String::new(), 1.0),
                 idle: 0,
+                queue: Vec::with_capacity(BATCH as usize),
             });
             self.next_id += 1;
         }
@@ -609,6 +719,7 @@ impl Analyzer {
 
     /// Flush pending characters at end of input (e.g. file decoding).
     pub fn finish(&mut self) {
+        self.run_channels();
         for _ in 0..(self.fr as usize * 2) {
             for ch in self.channels.iter_mut() {
                 ch.dec.process(Complex32::new(0.0, 0.0), self.noise_lin[ch.bin]);

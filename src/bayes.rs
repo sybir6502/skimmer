@@ -120,9 +120,11 @@ impl Hyp {
     fn key(&self) -> u64 {
         let run = if self.on || self.run < 8.0 * self.dot { (self.run / self.dot * 4.0) as i64 } else { -1 };
         let mark = self.mark.map_or(-1, |m| (m / self.dot * 4.0) as i64);
-        let mut k = std::hash::DefaultHasher::new();
-        (&self.code, &self.pending).hash(&mut k);
-        let mut v = k.finish();
+        // FNV-1a over the code and the pending text (SipHash is slower).
+        let mut v: u64 = 0xcbf2_9ce4_8422_2325;
+        for &b in self.code.as_bytes().iter().chain([&b'|']).chain(self.pending.as_bytes()) {
+            v = (v ^ b as u64).wrapping_mul(0x100_0000_01b3);
+        }
         for x in [mark, (self.dot.ln() * 25.0) as i64, self.on as i64, run] {
             v = (v.rotate_left(5) ^ x as u64).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
         }

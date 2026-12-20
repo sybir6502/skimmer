@@ -315,10 +315,44 @@ dB) — więcej słabych odczytów, ale gorszy CER i mniej zgłoszonych; wyższy
 próg pewności dla ramek (0,7–0,95) — trafność rośnie wolniej, niż spada
 pokrycie.
 
+### Odejmowanie silnych sąsiadów (2026-12-20, odrzucone)
+
+Przeciek nośnej silnego kanału do koszyków ±3 przewidziany z widma okna
+Hanna (X(k) = X(s)·H(k−q)/H(s−q), sprawdzone testem z dokładnością 0,1%)
+i odjęty w dekoderze oraz w wykrywaniu kanałów (lokalne maksimum na widmie
+po odjęciu, kanał już 2 koszyki od innego). 30 min:
+
+| | bez | odejmowanie | + wykrywanie (6 dB) | + wykrywanie (12 dB) |
+|---|---|---|---|---|
+| kanały | 653 | 653 | 1278 | 994 |
+| czas | 7 min | 7 min | 13 min | 11,4 min |
+| pokrycie | 92 | 91 | 93 | 93 |
+| trafność | 86% | 86% | 83% | 85% |
+
+Mało do wygrania: z 35 słyszalnych, a nieznalezionych stacji 24 leżą na
+częstotliwości stacji, którą znajdujemy (wołający na częstotliwości
+prowadzącego, nadający na zmianę z nim, i przekłamania RBN), tylko ~6 jest
+100–200 Hz od silnej stacji. Zysk 1 stacji za 60% więcej obliczeń i nowe
+śmieci (I7B, NC5MPR). Łatka: scratchpad `subtract_experiment.patch`
+(niezachowana w repo).
+
+### Równoległe kanały (2026-12-20)
+
+Analizator kolejkuje wejście każdego kanału przez 16 ramek (43 ms) i potem
+dekoduje kanały równolegle (`std::thread::scope`, kanały rozdawane po jednym;
+`SKIMMER_THREADS` ogranicza liczbę wątków). Spoty na test6 są identyczne jak
+przed zmianą. Czas test6 na i5-6300U (2 rdzenie, 4 wątki): 69 s → 42 s.
+
+Pomiar w jednym wątku (test6, 68 s): dekoder klasyczny 11 s, Bayes 41 s,
+z czego `prune` 19 s (2,85 mln wywołań, średnio 71 hipotez), rozwinięcia
+przejść 11,5 s, LLR 2,4 s, commit 2 s. Sortowanie indeksów zamiast hipotez
+nic nie dało; następny krok to mniej hipotez do przycięcia (scalanie list
+już posortowanych, tańszy `key`) albo mniejsza wiązka.
+
 ## Zadania na przyszłość
 
-0. **Przód dekodera (pokrycie):** odejmowanie silnych sąsiadów (jak
-   w dekoderach FT8); wołający zgłaszani jako CQ (wymóg RBN).
+0. **Pokrycie:** wołający na częstotliwości prowadzącego (dekodowani, ale
+   bez kontekstu CQ nie zgłaszani; RBN ich zgłasza).
 1. **Douczenie sieci:** wolne tempo, dane bliższe prawdziwemu pasmu; plan
    w `train/DOUCZENIE.md`. (Błędne spoty z sieci: rozwiązane potwierdzaniem
    przez klasyczny dekoder, zob. wyżej.)
