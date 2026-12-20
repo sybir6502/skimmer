@@ -172,6 +172,9 @@ impl CallTracker {
             && let Some(prev) = self.words.last().and_then(|p| as_callsign(p))
             && !prev.contains('/')
             && let Some(merged) = as_callsign(&format!("{prev}{w}"))
+            // A call in the call database stays whole when the glued
+            // result is not in it ("SP5DNA X": X is a misread K).
+            && !(scp_known(&prev) == Some(true) && scp_known(&merged) == Some(false))
         {
             if let Some(e) = self.seen.get_mut(&prev) {
                 e.0 = e.0.saturating_sub(1);
@@ -547,3 +550,4 @@ mod tests {
         assert!(!near("W1AW", "W1AW"));
     }
 }
+

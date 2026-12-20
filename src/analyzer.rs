@@ -17,6 +17,10 @@ const DETECT_DB: f32 = 8.0;
 const ACTIVATE_SCORE: f32 = 0.08;
 const IDLE_SCORE: f32 = 0.02;
 const IDLE_SECONDS: f32 = 30.0;
+/// How long the call tracker of a quiet channel is kept for a new channel
+/// on (nearly) the same frequency, and how near that must be.
+const MEMORY_SECONDS: f32 = 600.0;
+const MEMORY_BINS: usize = 2;
 /// Default half-width (bins) of the noise-floor window: about ±2 kHz.
 const NOISE_HALF_WIN: usize = 40;
 
@@ -271,6 +275,11 @@ pub struct Analyzer {
     /// Keep the views of removed channels in `retired` (for evaluation).
     pub keep_retired: bool,
     pub retired: Vec<ChannelView>,
+    /// Call trackers of channels that went quiet: (bin, frame, calls,
+    /// nn_calls). A station that calls CQ and then listens longer than
+    /// IDLE_SECONDS (common on VHF) gets its channel back with what was read
+    /// before, so the readings of several calls add up.
+    memory: Vec<(usize, u64, CallTracker, CallTracker)>,
     consumed: u64,
     neural: Option<Arc<neural::Model>>,
     /// Unix time of the first sample (recordings): spot times then follow
@@ -341,6 +350,7 @@ impl Analyzer {
             tap: None,
             keep_retired: false,
             retired: Vec::new(),
+            memory: Vec::new(),
             consumed: 0,
             start_unix: None,
             neural: None,
@@ -514,6 +524,7 @@ impl Analyzer {
                     let v = self.view(&c);
                     self.retired.push(v);
                 }
+                self.memory.push((c.bin, self.frame, c.calls, c.nn_calls));
             } else {
                 keep.push(c);
             }
@@ -612,6 +623,8 @@ impl Analyzer {
             }
         }
         self.channels = keep;
+        let (frame, keep_for) = (self.frame, (MEMORY_SECONDS * self.fr) as u64);
+        self.memory.retain(|m| frame.saturating_sub(m.1) < keep_for);
 
         for i in 3..self.nb - 3 {
             if self.channels.len() >= MAX_CHANNELS {
@@ -634,6 +647,22 @@ impl Analyzer {
             if self.channels.iter().any(|c| c.bin.abs_diff(i) <= 2) {
                 continue;
             }
+            // The nearest remembered channel within MEMORY_BINS (the
+            // station may have drifted a little).
+            let mem = self
+                .memory
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| m.0.abs_diff(i) <= MEMORY_BINS)
+                .min_by_key(|(_, m)| m.0.abs_diff(i))
+                .map(|(k, _)| k);
+            let (calls, nn_calls) = match mem {
+                Some(k) => {
+                    let m = self.memory.swap_remove(k);
+                    (m.2, m.3)
+                }
+                None => (CallTracker::default(), CallTracker::default()),
+            };
             self.channels.push(Channel {
                 id: self.next_id,
                 bin: i,
@@ -653,8 +682,8 @@ impl Analyzer {
                 },
                 nn: self.neural.as_ref().map(|_| neural::Stream::new()),
                 bayes: use_bayes().then(|| crate::bayes::BayesDecoder::new(self.fr)),
-                calls: CallTracker::default(),
-                nn_calls: CallTracker::default(),
+                calls,
+                nn_calls,
                 log_word: (String::new(), 1.0),
                 idle: 0,
                 queue: Vec::with_capacity(BATCH as usize),
