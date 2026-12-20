@@ -788,11 +788,13 @@ fn decode_bands(
     let mut ticks = 0u32;
     loop {
         std::thread::sleep(std::time::Duration::from_millis(100));
-        if interrupt::requested() || shareds.iter().any(|s| s.lock().unwrap().finished) {
+        let lost = shareds.iter().any(|s| s.lock().unwrap().finished);
+        if interrupt::requested() || lost {
             for e in engines {
                 e.stop();
             }
             let _ = printer.join();
+            anyhow::ensure!(!lost, "input stopped");
             return Ok(());
         }
         ticks += 1;
@@ -888,6 +890,15 @@ fn decode(r: RunArgs) -> Result<()> {
                 engine.stop();
                 let _ = printer.join();
                 return Ok(());
+            }
+            // The receiver went away (HL2 unreachable, SDR unplugged): exit
+            // with an error so that a service manager starts us again,
+            // instead of running on without input.
+            if shared.lock().unwrap().finished {
+                let status = shared.lock().unwrap().status.clone();
+                engine.stop();
+                let _ = printer.join();
+                anyhow::bail!("input stopped: {status}");
             }
             ticks += 1;
             if !ticks.is_multiple_of(100) {
