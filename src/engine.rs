@@ -138,7 +138,9 @@ impl Engine {
         }
         analyzer.start_unix = cfg.start_unix;
         let mut recorder = match &cfg.record {
-            Some(p) => Some(crate::record::Recorder::create(p, cfg.rate, input_center)?),
+            // The band as the analyzer gets it (after the DDC): a third of
+            // the raw HL2 stream at 192 kHz, and played back it decodes the same.
+            Some(p) => Some(crate::record::Recorder::create(p, ddc.out_rate, cfg.band_center_hz, cfg.start_unix)?),
             None => None,
         };
         {
@@ -247,12 +249,6 @@ impl Engine {
                     bytes.copy_within(used..have, 0);
                     have -= used;
                     sent += out.len() as u64;
-                    if let Some(r) = recorder.as_mut()
-                        && let Err(e) = r.write(&out)
-                    {
-                        shared.lock().unwrap().status = format!("{}: {e}", t(M::RecordError));
-                        recorder = None;
-                    }
                     if realtime {
                         let due = Duration::from_secs_f64(sent as f64 / rate);
                         let el = t0.elapsed();
@@ -341,6 +337,12 @@ impl Engine {
                     let t = Instant::now();
                     bb.clear();
                     ddc.process(&chunk, &mut bb);
+                    if let Some(r) = recorder.as_mut()
+                        && let Err(e) = r.write(&bb)
+                    {
+                        shared.lock().unwrap().status = format!("{}: {e}", crate::i18n::t(M::RecordError));
+                        recorder = None;
+                    }
                     analyzer.process(&bb);
                     busy += t.elapsed();
                     samples += chunk.len() as u64;

@@ -370,8 +370,12 @@ supported yet.
 
 ### Recording and comparison with RBN
 
-`--record FILE` saves the input samples (cs16) while decoding, with
-`FILE.meta` (rate, centre, start time) beside it. Played back with
+`--record FILE` saves the decoded band (cs16) while decoding, with
+`FILE.meta` (rate, centre, start time) beside it. The samples are taken
+after the down-converter, as the decoder gets them: with `--span 60` from a
+192 kHz Hermes Lite 2 stream that is 64 kHz, about 0.9 GB an hour instead of
+2.8 GB, and played back it decodes the same. Blocks dropped when the
+computer cannot keep up are missing from the recording too. Played back with
 `--source file --file FILE`, the meta file sets format, rate and centre, and
 spot times follow the recording, so a recording can be scored again after
 every change to the decoder (about 17x faster than real time at 192 kHz).

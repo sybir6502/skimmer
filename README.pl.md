@@ -369,8 +369,12 @@ z innymi węzłami clustra nie jest jeszcze obsługiwane.
 
 ### Nagrywanie i porównanie z RBN
 
-`--record PLIK` zapisuje próbki wejściowe (cs16) podczas dekodowania, a obok
-`PLIK.meta` (próbkowanie, środek, czas startu). Przy odtwarzaniu przez
+`--record PLIK` zapisuje dekodowane pasmo (cs16) podczas dekodowania, a obok
+`PLIK.meta` (próbkowanie, środek, czas startu). Próbki są brane za
+konwerterem w dół, tak jak trafiają do dekodera: przy `--span 60` ze
+strumienia Hermes Lite 2 192 kHz to 64 kHz, ok. 0,9 GB na godzinę zamiast
+2,8 GB, a odtworzone dekodują się tak samo. Bloki pominięte, gdy komputer nie
+nadąża, nie trafiają też do nagrania. Przy odtwarzaniu przez
 `--source file --file PLIK` plik meta ustawia format, próbkowanie i środek,
 a czasy spotów odpowiadają nagraniu. Dzięki temu nagranie można ocenić od nowa
 po każdej zmianie dekodera (ok. 17× szybciej niż w czasie rzeczywistym przy

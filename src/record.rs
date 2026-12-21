@@ -19,6 +19,9 @@ pub struct Recorder {
     rate: f64,
     center_hz: f64,
     started: bool,
+    /// Unix time of the first sample when known (playback of a recording);
+    /// otherwise taken from the clock when the first block arrives.
+    start_unix: Option<f64>,
     buf: Vec<u8>,
 }
 
@@ -29,7 +32,7 @@ pub fn meta_path(path: &Path) -> PathBuf {
 }
 
 impl Recorder {
-    pub fn create(path: &Path, rate: f64, center_hz: f64) -> Result<Recorder> {
+    pub fn create(path: &Path, rate: f64, center_hz: f64, start_unix: Option<f64>) -> Result<Recorder> {
         let f = File::create(path).with_context(|| path.display().to_string())?;
         Ok(Recorder {
             w: BufWriter::with_capacity(1 << 20, f),
@@ -37,6 +40,7 @@ impl Recorder {
             rate,
             center_hz,
             started: false,
+            start_unix,
             buf: Vec::new(),
         })
     }
@@ -45,7 +49,7 @@ impl Recorder {
         if !self.started {
             // The first block arrived just now: its first sample is older by its length.
             let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
-            let start = now - samples.len() as f64 / self.rate;
+            let start = self.start_unix.unwrap_or(now - samples.len() as f64 / self.rate);
             std::fs::write(
                 &self.meta,
                 format!(
@@ -117,7 +121,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("t.iq");
         {
-            let mut r = Recorder::create(&p, 96_000.0, 7_028_000.0).unwrap();
+            let mut r = Recorder::create(&p, 96_000.0, 7_028_000.0, None).unwrap();
             r.write(&[Complex32::new(0.5, -0.25), Complex32::new(-1.0, 1.0)]).unwrap();
         }
         let b = std::fs::read(&p).unwrap();
