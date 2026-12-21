@@ -94,9 +94,23 @@ def main():
     confirmed = {c: s for c, s in stations.items() if s["n"] >= 2}
     nearby = {c: s for c, s in confirmed.items() if s["near"] >= 2}
 
+    # Our spot lines carry only the time of day (HHMMZ): skip those outside
+    # the window, so that a live spots log can be passed whole.
+    def in_window(line):
+        z = re.search(r"\b(\d{2})(\d{2})Z\s*$", line)
+        if not z or t1 - t0 >= 86400 - 120:
+            return True
+        m_of_day = int(z.group(1)) * 60 + int(z.group(2))
+        a0, a1 = int((t0 // 60) % 1440), int(((t1 + 59) // 60) % 1440)
+        return a0 <= m_of_day <= a1 if a0 <= a1 else (m_of_day >= a0 or m_of_day <= a1)
+
     ours = defaultdict(list)
+    skipped = 0
     for line in open(a.spots, encoding="latin1"):
         m = SPOT.search(line)
+        if m and not in_window(line):
+            skipped += 1
+            continue
         if m:
             ours[m.group(3)].append((float(m.group(2)), int(m.group(5)), int(m.group(6))))
 
@@ -126,6 +140,8 @@ def main():
         cnt[v[0]] += 1
     found = sum(1 for c in nearby if verdict.get(c, ("",))[0] == "correct")
     print(f"window {(t1 - t0) / 60:.0f} min, band {lo}-{hi} kHz")
+    if skipped:
+        print(f"({skipped} of our spots outside the window skipped)")
     print(f"RBN: {len(confirmed)} confirmed stations, {len(nearby)} near")
     print(f"ours: {n} calls: correct {cnt['correct']}, elsewhere {cnt['elsewhere']}, "
           f"single {cnt['single']}, unknown {cnt['unknown']}")
