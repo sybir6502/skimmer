@@ -191,6 +191,24 @@ const MAX_PENDING: usize = 8;
 /// Starting speeds (WPM).
 const START_WPM: [f32; 9] = [8.0, 11.0, 14.0, 18.0, 22.0, 27.0, 32.0, 38.0, 45.0];
 
+/// A mark this long is a carrier (a beacon's key-down, tuning), not a dash:
+/// it is dropped and ends the word instead of being scored and teaching the
+/// hypothesis a speed several times too slow.
+fn is_carrier(m: f32, dot: f32, fr: f32) -> bool {
+    m > 8.0 * dot && m > fr
+}
+
+impl Hyp {
+    /// Drops a carrier: the character in progress is lost, the word ends.
+    fn carrier(&mut self) {
+        self.mark = None;
+        self.code.clear();
+        if !self.word.is_empty() {
+            self.end_word();
+        }
+    }
+}
+
 fn lognorm(x: f32, mean: f32, sigma: f32) -> f32 {
     let d = (x.max(0.1) / mean).ln() / sigma;
     -0.5 * d * d
@@ -346,7 +364,13 @@ impl BayesDecoder {
         self.flushed = false;
         let mut next = Vec::with_capacity(self.hyps.len() * 8);
         for h in &self.hyps {
-            expand_mark(h, s, &mut next);
+            if h.mark.is_some_and(|m| is_carrier(m, h.dot, self.fr)) {
+                let mut h = *h;
+                h.carrier();
+                expand_mark(&h, s, &mut next);
+            } else {
+                expand_mark(h, s, &mut next);
+            }
         }
         self.prune(next);
         self.commit(false);
@@ -366,6 +390,9 @@ impl BayesDecoder {
         for h in &self.hyps {
             let mut h = *h;
             h.space += run;
+            if h.mark.is_some_and(|m| is_carrier(m, h.dot, self.fr)) {
+                h.carrier();
+            }
             if let Some(m) = h.mark.take() {
                 let Some(score) = classify_mark(&mut h, m) else { continue };
                 h.score += score;
@@ -408,7 +435,11 @@ impl BayesDecoder {
             if h.on && l + ahead < 0.0 {
                 let mut n = *h;
                 n.on = false;
-                n.mark = Some(n.run);
+                if is_carrier(n.run, n.dot, self.fr) {
+                    n.carrier();
+                } else {
+                    n.mark = Some(n.run);
+                }
                 n.run = 0.0;
                 n.score -= tp;
                 next.push(n);
@@ -673,6 +704,38 @@ mod tests {
             d.feed(Seg { on: false, len: 7.0 * dot, margin: -8.0 });
         }
         d.tick(Some(20.0 * dot));
+    }
+
+    #[test]
+    fn carrier_does_not_slow_the_speed() {
+        // A beacon (frame mode): its call, a long key-down, the call again.
+        // The carrier must not be taken for a dash that teaches a speed
+        // fifty times too slow.
+        let dot = 15usize;
+        let mut keys = vec![false; 40];
+        let mut send = |keys: &mut Vec<bool>, text: &str| {
+            for word in text.split(' ') {
+                for ch in word.chars() {
+                    for e in morse::encode(ch).unwrap().chars() {
+                        keys.extend(std::iter::repeat_n(true, if e == '-' { 3 * dot } else { dot }));
+                        keys.extend(std::iter::repeat_n(false, dot));
+                    }
+                    keys.extend(std::iter::repeat_n(false, 2 * dot));
+                }
+                keys.extend(std::iter::repeat_n(false, 4 * dot));
+            }
+        };
+        send(&mut keys, "SR5TDM KO01KX");
+        keys.extend(std::iter::repeat_n(true, 4000)); // 10 s carrier
+        keys.extend(std::iter::repeat_n(false, 400));
+        send(&mut keys, "SR5TDM SR5TDM");
+        keys.extend(std::iter::repeat_n(false, 200));
+        let mut d = BayesDecoder::new(400.0);
+        for k in keys {
+            let x = if k { 20.0 } else { 0.0 };
+            d.feed_frame(Frame { x, n: 0.0, s: 20.0, len: 1.0 });
+        }
+        assert_eq!(d.text.split_whitespace().collect::<Vec<_>>(), ["SR5TDM", "KO01KX", "SR5TDM", "SR5TDM"]);
     }
 
     #[test]

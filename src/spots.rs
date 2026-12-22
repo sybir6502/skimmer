@@ -56,7 +56,21 @@ pub fn as_callsign(tok: &str) -> Option<String> {
     if base.starts_with("5NN") {
         return None;
     }
+    // A Maidenhead locator (beacons and VHF exchanges send them: KO01KX)
+    // looks like a callsign; only one in the call database is taken as such.
+    if parts.len() == 1 && is_locator(tok) && scp_known(tok) != Some(true) {
+        return None;
+    }
     Some(tok.to_string())
+}
+
+/// Six-character Maidenhead locator: field AA-RR, square 00-99, subsquare AA-XX.
+fn is_locator(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 6
+        && b[..2].iter().all(|c| (b'A'..=b'R').contains(c))
+        && b[2..4].iter().all(u8::is_ascii_digit)
+        && b[4..].iter().all(|c| (b'A'..=b'X').contains(c))
 }
 
 #[derive(Clone, Debug)]
@@ -445,7 +459,7 @@ mod tests {
         for c in ["SP5ABC", "W1AW", "9A1A", "4X6TT", "3DA0RU", "E73A", "2E0ABC", "SP/DL1XYZ", "OK1RR/P"] {
             assert!(as_callsign(c).is_some(), "{c}");
         }
-        for c in ["5NN", "73", "TU", "CQ", "TEST", "599", "ABC", "1234"] {
+        for c in ["5NN", "73", "TU", "CQ", "TEST", "599", "ABC", "1234", "KO01KX", "JO90AB"] {
             assert!(as_callsign(c).is_none(), "{c}");
         }
     }
