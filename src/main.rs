@@ -199,6 +199,9 @@ pub struct RunArgs {
     /// Record the input samples to this file (cs16, with PATH.meta beside it) for playback with --source file
     #[arg(long, value_name = "PATH")]
     pub record: Option<PathBuf>,
+    /// Record into the directory given by --record, a new file every this many seconds (3600: hourly files on the hour)
+    #[arg(long, value_name = "SECONDS")]
+    pub record_split: Option<f64>,
     /// Callsign database (MASTER.SCP); default ~/.config/skimmer/MASTER.SCP if present, "none" = off
     #[arg(long, value_name = "PATH")]
     pub scp: Option<PathBuf>,
@@ -314,6 +317,7 @@ impl RunArgs {
             lo_offset_hz: self.lo_offset * 1e3,
             neural: load_model(self.model.as_deref())?,
             record: self.record.clone(),
+            record_split: self.record_split,
             start_unix: meta.and_then(|m| m.start_unix),
         })
     }

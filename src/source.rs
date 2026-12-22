@@ -208,11 +208,25 @@ pub fn open(kind: &SourceKind, rate: f64, tune_hz: f64) -> Result<OpenSource> {
             eprintln!("HL2: {}", dev.describe());
             Ok(OpenSource { reader: Box::new(reader), child: None })
         }
-        SourceKind::File { path, .. } => {
-            let f = std::fs::File::open(path)
-                .with_context(|| tf(M::ErrOpenFile, &[&path.display()]))?;
-            Ok(OpenSource { reader: Box::new(std::io::BufReader::with_capacity(1 << 20, f)), child: None })
-        }
+        SourceKind::File { path, .. } => open_file(path),
         SourceKind::Stdin => Ok(OpenSource { reader: Box::new(std::io::stdin()), child: None }),
     }
+}
+
+/// Open a recording; a `.zst` file (compressed with zstd) is read through
+/// `zstd -dc`, so archived recordings play back without unpacking them.
+pub fn open_file(path: &std::path::Path) -> Result<OpenSource> {
+    if path.extension().is_some_and(|e| e == "zst") {
+        let mut child = Command::new("zstd")
+            .args(["-dc", "--"])
+            .arg(path)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .with_context(|| format!("zstd -dc {} (is zstd installed?)", path.display()))?;
+        let stdout = child.stdout.take().unwrap();
+        return Ok(OpenSource { reader: Box::new(std::io::BufReader::with_capacity(1 << 20, stdout)), child: Some(child) });
+    }
+    let f = std::fs::File::open(path).with_context(|| tf(M::ErrOpenFile, &[&path.display()]))?;
+    Ok(OpenSource { reader: Box::new(std::io::BufReader::with_capacity(1 << 20, f)), child: None })
 }

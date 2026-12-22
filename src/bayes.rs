@@ -713,7 +713,7 @@ mod tests {
         // fifty times too slow.
         let dot = 15usize;
         let mut keys = vec![false; 40];
-        let mut send = |keys: &mut Vec<bool>, text: &str| {
+        let send = |keys: &mut Vec<bool>, text: &str| {
             for word in text.split(' ') {
                 for ch in word.chars() {
                     for e in morse::encode(ch).unwrap().chars() {

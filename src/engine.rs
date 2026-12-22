@@ -34,6 +34,8 @@ pub struct EngineConfig {
     pub neural: Option<Arc<crate::neural::Model>>,
     /// Write the input samples (cs16) to this file, with a `.meta` file beside it.
     pub record: Option<std::path::PathBuf>,
+    /// With `record`: a directory that gets a new file every this many seconds.
+    pub record_split: Option<f64>,
     /// Unix time of the first sample of a recording (spot times follow the input).
     pub start_unix: Option<f64>,
 }
@@ -140,7 +142,22 @@ impl Engine {
         let mut recorder = match &cfg.record {
             // The band as the analyzer gets it (after the DDC): a third of
             // the raw HL2 stream at 192 kHz, and played back it decodes the same.
-            Some(p) => Some(crate::record::Recorder::create(p, ddc.out_rate, cfg.band_center_hz, cfg.start_unix)?),
+            Some(p) => {
+                let r = match cfg.record_split {
+                    Some(secs) => crate::record::Recorder::create_split(p, secs, ddc.out_rate, cfg.band_center_hz, cfg.start_unix),
+                    None => crate::record::Recorder::create(p, ddc.out_rate, cfg.band_center_hz, cfg.start_unix),
+                };
+                // A missing recording disk must not stop the decoding.
+                match r {
+                    Ok(r) => Some(r),
+                    Err(e) => {
+                        let msg = format!("{}: {e:#}", crate::i18n::t(M::RecordError));
+                        eprintln!("{msg}");
+                        shared.lock().unwrap().status = msg;
+                        None
+                    }
+                }
+            }
             None => None,
         };
         {
@@ -219,6 +236,7 @@ impl Engine {
             let rate = cfg.rate;
             let shared = shared.clone();
             let mut reader = src.reader;
+            let child_slot = child.clone();
             threads.push(std::thread::spawn(move || {
                 let realtime = matches!(kind, SourceKind::File { realtime: true, .. });
                 let looping = matches!(kind, SourceKind::File { looping: true, .. });
@@ -235,8 +253,11 @@ impl Engine {
                         Ok(0) | Err(_) => {
                             if looping
                                 && let SourceKind::File { path, .. } = &kind
-                                    && let Ok(f) = std::fs::File::open(path) {
-                                        reader = Box::new(std::io::BufReader::with_capacity(1 << 20, f));
+                                    && let Ok(src) = crate::source::open_file(path) {
+                                        reader = src.reader;
+                                        if let Some(mut old) = std::mem::replace(&mut *child_slot.lock().unwrap(), src.child) {
+                                            let _ = old.wait();
+                                        }
                                         continue;
                                     }
                             break;
