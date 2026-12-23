@@ -368,6 +368,28 @@ The node listens on all network interfaces, so other stations on your network
 memory only (the last 5000). Linking with other cluster nodes is not
 supported yet.
 
+### Sending spots to a web service (grid2grid.app)
+
+With `spot-url` set, VHF/UHF spots (50 MHz and up) are also sent to a web
+service by HTTP POST; HF spots go only to the DX cluster:
+
+```
+mycall = SP5XYZ
+grid = KO02MF
+spot-url = https://grid2grid-api.codesign.eu/v1/skimmer/spots
+spot-auth = Header-Name: your-key
+```
+
+`spot-auth` is the whole HTTP header the service expects its key in. Keep it
+in the configuration file: on the command line other users can see it. The
+body is `{"spots":[{"callsign":"SP5ABC/P","frequency":144.0505,
+"spotter":"SP5XYZ-#","spottedAt":"2026-12-22T18:12:00Z",
+"spotterLocator":"KO02mf","cq":true,"snr":12,"wpm":20}]}` (frequency in MHz).
+
+Spots are sent every 5 seconds, when there are any. While the server does not
+answer they wait (up to 1000) and are sent later; problems are printed on
+stderr. Spots from recordings (`--source file` and `stdin`) are never sent.
+
 ### Recording and comparison with RBN
 
 `--record FILE` saves the decoded band (cs16) while decoding, with

@@ -367,6 +367,28 @@ korzystać inne stacje w Twojej sieci (a po przekierowaniu portu także
 z Internetu). Spoty są trzymane tylko w pamięci (ostatnie 5000). Łączenie
 z innymi węzłami clustra nie jest jeszcze obsługiwane.
 
+### Wysyłanie spotów do serwisu WWW (grid2grid.app)
+
+Po ustawieniu `spot-url` spoty z VHF/UHF (od 50 MHz w górę) są też wysyłane do
+serwisu WWW przez HTTP POST; spoty z HF trafiają tylko do DX clustra:
+
+```
+mycall = SP5XYZ
+grid = KO02MF
+spot-url = https://grid2grid-api.codesign.eu/v1/skimmer/spots
+spot-auth = Nazwa-Naglowka: twoj-klucz
+```
+
+`spot-auth` to cały nagłówek HTTP, w którym serwis oczekuje klucza. Trzymaj go
+w pliku konfiguracyjnym: w linii poleceń widzą go inni użytkownicy. Treść to
+`{"spots":[{"callsign":"SP5ABC/P","frequency":144.0505,
+"spotter":"SP5XYZ-#","spottedAt":"2026-12-22T18:12:00Z",
+"spotterLocator":"KO02mf","cq":true,"snr":12,"wpm":20}]}` (częstotliwość w MHz).
+
+Spoty idą co 5 sekund, jeśli jakieś są. Gdy serwer nie odpowiada, czekają (do
+1000) i są wysyłane później; problemy są wypisywane na stderr. Spoty z nagrań
+(`--source file` i `stdin`) nigdy nie są wysyłane.
+
 ### Nagrywanie i porównanie z RBN
 
 `--record PLIK` zapisuje dekodowane pasmo (cs16) podczas dekodowania, a obok

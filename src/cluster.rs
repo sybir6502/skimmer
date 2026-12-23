@@ -743,8 +743,8 @@ fn hhmm(t: u64) -> String {
     format!("{:02}{:02}", (t / 3600) % 24, (t / 60) % 60)
 }
 
-/// `15-Dec-2026` from a Unix time.
-fn date(t: u64) -> String {
+/// Year, month and day of a Unix time.
+pub fn civil(t: u64) -> (i64, i64, i64) {
     // Civil-from-days (H. Hinnant).
     let z = (t / 86400) as i64 + 719_468;
     let era = z.div_euclid(146_097);
@@ -754,7 +754,12 @@ fn date(t: u64) -> String {
     let mp = (5 * doy + 2) / 153;
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    (yoe + era * 400 + if m <= 2 { 1 } else { 0 }, m, d)
+}
+
+/// `15-Dec-2026` from a Unix time.
+fn date(t: u64) -> String {
+    let (y, m, d) = civil(t);
     const MON: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     format!("{:02}-{}-{}", d, MON[(m - 1) as usize], y)
 }
@@ -921,7 +926,7 @@ mod tests {
 }
 
 /// 6-character Maidenhead locator, e.g. KO02MF
-fn valid_grid(g: &str) -> bool {
+pub fn valid_grid(g: &str) -> bool {
     let b = g.as_bytes();
     b.len() == 6
         && b[..2].iter().all(|c| (b'A'..=b'R').contains(&c.to_ascii_uppercase()))

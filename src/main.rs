@@ -11,6 +11,7 @@ mod decoder;
 mod neural;
 mod dsp;
 mod engine;
+mod upload;
 mod web;
 mod hl2;
 mod siggen;
@@ -178,6 +179,12 @@ pub struct RunArgs {
     /// Web dashboard port (spots, channels, waterfall in a browser; 0 = off)
     #[arg(long, default_value_t = 0)]
     pub http_port: u16,
+    /// Send spots to this web service as JSON (HTTP POST; 50 MHz and up, live reception only)
+    #[arg(long, value_name = "URL", default_value = "")]
+    pub spot_url: String,
+    /// HTTP header with the key for --spot-url, "Name: value" (better kept in the configuration file)
+    #[arg(long, value_name = "HEADER", default_value = "")]
+    pub spot_auth: String,
     /// Callsign used as the "spotter" in the telnet server
     #[arg(long, default_value = "SKIMMER")]
     pub mycall: String,
@@ -231,6 +238,29 @@ impl RunArgs {
 }
 
 impl RunArgs {
+    /// Samples come from a receiver, not from a recording or a pipe.
+    pub fn live(&self) -> bool {
+        !matches!(self.source, SourceArg::File | SourceArg::Stdin)
+    }
+
+    /// Start sending spots to `--spot-url`, if it is set.
+    pub fn uploader(&self) -> Option<upload::Uploader> {
+        if self.spot_url.is_empty() {
+            return None;
+        }
+        match upload::Uploader::start(&self.spot_url, &self.spot_auth, &self.mycall, &self.grid) {
+            Ok(u) => {
+                eprintln!("Spot upload: {}", self.spot_url);
+                u.set_enabled(self.live());
+                Some(u)
+            }
+            Err(e) => {
+                eprintln!("Spot upload: {e}");
+                None
+            }
+        }
+    }
+
     pub fn station(&self) -> cluster::Station {
         cluster::Station {
             call: self.mycall.clone(),
@@ -623,6 +653,8 @@ fn localize_run_args(cmd: clap::Command) -> clap::Command {
             "looping" => M::ArgLoop,
             "telnet_port" => M::ArgTelnetPort,
             "http_port" => M::ArgHttpPort,
+            "spot_url" => M::ArgSpotUrl,
+            "spot_auth" => M::ArgSpotAuth,
             "mycall" => M::ArgMycall,
             "op_name" => M::ArgOpName,
             "qth" => M::ArgQth,
@@ -895,11 +927,15 @@ fn decode(r: RunArgs) -> Result<()> {
             c.set_segment(sh.freq_range.0, sh.freq_range.1);
         }
     };
+    let uploader = r.uploader();
     let printer = std::thread::spawn(move || {
         for s in srx {
             println!("{}", s.cluster_line(&mycall));
             if let Some(c) = &cluster {
                 c.add_skimmer_spot(&s);
+            }
+            if let Some(u) = &uploader {
+                u.send(&s);
             }
         }
     });
@@ -913,8 +949,7 @@ fn decode(r: RunArgs) -> Result<()> {
     start_web(&r, vec![web::Band { label: format!("{:.1}", r.freq), shared: shared.clone() }]);
     set_segment(&shared.lock().unwrap());
     eprintln!("{}", shared.lock().unwrap().status);
-    let live = matches!(r.source, SourceArg::Hackrf | SourceArg::Rsp1 | SourceArg::Rtlsdr | SourceArg::Hl2 | SourceArg::Audio);
-    if live {
+    if r.live() {
         // Live: print a channel summary every 10 s until Ctrl-C, then stop
         // cleanly (the recording is completed, the HL2 is told to stop).
         interrupt::install();

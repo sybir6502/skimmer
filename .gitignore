@@ -32,3 +32,6 @@ rustc-ice-*.txt
 
 # Python bytecode
 __pycache__/
+
+# Local configuration (may hold the spot-auth key)
+/skimmer.conf

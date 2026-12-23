@@ -16,3 +16,4 @@ num-complex = "0.4.6"
 png = "0.18.1"
 regex = "1.13.2"
 rustfft = "6.4.1"
+ureq = { version = "3", default-features = false, features = ["rustls"] }

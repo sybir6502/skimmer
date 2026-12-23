@@ -6,6 +6,7 @@ use crate::i18n::{self, t, tf, Lang, M};
 use crate::cat;
 use crate::source;
 use crate::spots::Spot;
+use crate::upload::Uploader;
 use crate::{RunArgs, SourceArg};
 use crossbeam_channel::Sender;
 use eframe::egui::{
@@ -34,15 +35,7 @@ pub fn run(args: RunArgs) -> anyhow::Result<()> {
     let mut cluster_err = None;
     let cluster = if args.telnet_port != 0 {
         match Cluster::start(args.telnet_port, &args.station()) {
-            Ok(c) => {
-                let c2 = c.clone();
-                std::thread::spawn(move || {
-                    for s in spot_rx {
-                        c2.add_skimmer_spot(&s);
-                    }
-                });
-                Some(c)
-            }
+            Ok(c) => Some(c),
             Err(e) => {
                 cluster_err = Some(tf(M::TelnetErrShort, &[&e]));
                 None
@@ -51,6 +44,18 @@ pub fn run(args: RunArgs) -> anyhow::Result<()> {
     } else {
         None
     };
+    let uploader = args.uploader().map(Arc::new);
+    let (c2, u2) = (cluster.clone(), uploader.clone());
+    std::thread::spawn(move || {
+        for s in spot_rx {
+            if let Some(c) = &c2 {
+                c.add_skimmer_spot(&s);
+            }
+            if let Some(u) = &u2 {
+                u.send(&s);
+            }
+        }
+    });
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1400.0, 850.0])
@@ -60,7 +65,7 @@ pub fn run(args: RunArgs) -> anyhow::Result<()> {
     eframe::run_native(
         "skimmer",
         options,
-        Box::new(move |_cc| Ok(Box::new(App::new(args, spot_tx, cluster, cluster_err)))),
+        Box::new(move |_cc| Ok(Box::new(App::new(args, spot_tx, cluster, cluster_err, uploader)))),
     )
     .map_err(|e| anyhow::anyhow!("{e}"))
 }
@@ -73,6 +78,7 @@ struct App {
     spot_tx: Sender<Spot>,
     cluster: Option<Cluster>,
     cluster_err: Option<String>,
+    uploader: Option<Arc<Uploader>>,
     tex: Option<TextureHandle>,
     wf_seen: u64,
     last_tex: Instant,
@@ -85,7 +91,13 @@ struct App {
 }
 
 impl App {
-    fn new(args: RunArgs, spot_tx: Sender<Spot>, cluster: Option<Cluster>, cluster_err: Option<String>) -> Self {
+    fn new(
+        args: RunArgs,
+        spot_tx: Sender<Spot>,
+        cluster: Option<Cluster>,
+        cluster_err: Option<String>,
+        uploader: Option<Arc<Uploader>>,
+    ) -> Self {
         let file_text = args.file.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
         let mut app = Self {
             args,
@@ -95,6 +107,7 @@ impl App {
             spot_tx,
             cluster,
             cluster_err,
+            uploader,
             tex: None,
             wf_seen: 0,
             last_tex: Instant::now(),
@@ -115,6 +128,9 @@ impl App {
 
     fn start(&mut self) {
         self.stop();
+        if let Some(u) = &self.uploader {
+            u.set_enabled(self.args.live());
+        }
         let missing = match self.args.source {
             SourceArg::Hackrf if !source::tool_available("hackrf_transfer") => Some(M::NoHackrf),
             SourceArg::Rsp1 if !source::tool_available("miri_sdr") => Some(M::NoMiriSdr),

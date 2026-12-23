@@ -48,3 +48,9 @@ grid = KO02MF
 
 # Web dashboard port (0 = off)
 # http-port = 8080
+
+# Send spots to a web service (needs mycall and grid; only
+# 50 MHz and up, live reception).
+# spot-auth is the HTTP header with your key, as the service requires it.
+# spot-url = https://grid2grid-api.codesign.eu/v1/skimmer/spots
+# spot-auth = Header-Name: your-key
