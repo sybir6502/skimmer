@@ -32,7 +32,7 @@ otwarć pasm i uczciwe porównanie anten.
 Na komputerze przy HL2 skrypty nazywają się `~/skimmer/latarnie.sh`
 i `~/skimmer/latarnie-analiza.sh`, a wyniki są w `~/skimmer/latarnie/<data_godzina UTC>/`.
 
-## Stan (2026-12-23)
+## Stan (2026-12-24)
 
 * Sztuczne latarnie dodane do prawdziwego szumu z 12 m: od -16 dB (w 500 Hz)
   wykryte wszystkie, przy -18 dB 4 z 6, od -20 dB żadna.
@@ -41,16 +41,30 @@ i `~/skimmer/latarnie-analiza.sh`, a wyniki są w `~/skimmer/latarnie/<data_godz
   w przerwach znaku albo nie słabnie po pierwszej kresce. Na zatłoczonych
   wycinkach 40 i 20 m fałszywie przeszło 16 z 426 okien, więc pojedyncze
   wykrycie to jeszcze nie dowód: sprawdź, czy zgadzają się kolumny Hz i late.
-* **Nie potwierdzone na prawdziwej latarni.** Przerwy między znakiem a kreskami
-  są założone z zapasem; pierwszy pewny odbiór pokaże, jakie są naprawdę.
+* **Pierwszy odbiór prawdziwych latarni:** 2026-12-24, 08:15–08:46 UTC, HL2 na
+  starej antenie, KO12DD, po dwa cykle na pasmo. SNR to lepszy z dwóch cykli:
+
+  | kHz | Latarnia | Odebrana | SNR (100 W, 500 Hz) | Najsłabsza kreska | Odchyłka |
+  |---|---|---|---|---|---|
+  | 14100 | 4X6TU | 2/2 | -11 dB | 100 W | -7 Hz |
+  | 14100 | CS3B | 2/2 | -8 dB | 100 W | +1 Hz |
+  | 18110 | 4X6TU | 1/2 | -3 dB | 10 W | -9 Hz |
+  | 21150 | 4X6TU | 2/2 | +7 dB | 1 W | -10,5 Hz |
+  | 24930, 28200 | żadna | | | | |
+
+  Początek zgadza się z zegarem do 0,02 s, a odchyłka 4X6TU rośnie
+  z częstotliwością. Kontrola: 1 fałszywy alarm na 2768 prób.
+* Przerwy wyszły różne: znak–kreska 0,15–0,55 s, między kreskami 0,05–0,45 s
+  (7 odbiorów), więc w `beacons.py` zostają założone. Do kalibracji trzeba
+  więcej mocnych odbiorów (jak 4X6TU na 21150).
 * Nagrania 12 m ze środkiem 24905 kHz obejmują 24930. 2026-12-23 o 10 UTC
   nie było tam żadnej latarni.
 
 ## Następne kroki
 
-1. Jednorazowe nagranie na starej antenie: 2026-12-24 o 9:15 czasu polskiego
-   (`latarnie.timer`), analiza zaraz po nim. Przejrzeć `wynik.txt`.
-2. Poprawić przerwy w `beacons.py` według prawdziwych odbiorów.
+1. ~~Jednorazowe nagranie na starej antenie, 2026-12-24 o 9:15 czasu
+   polskiego~~: zrobione, wyniki w „Stan”, pliki w `latarnie/2026-12-24_0815/`.
+2. Poprawić przerwy w `beacons.py`, gdy będzie więcej mocnych odbiorów.
 3. Powtórzyć nagranie na nowej antenie o tej samej godzinie, najlepiej przez
    kilka dni, bo propagacja zmienia się z dnia na dzień.
 4. Usunąć `latarnie.timer` i zacząć krok 2 planu.
