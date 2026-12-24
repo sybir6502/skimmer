@@ -57,7 +57,7 @@ impl Uploader {
         if !url.starts_with("https://") && !url.starts_with("http://") {
             return Err("spot-url must start with https:// or http://".into());
         }
-        if as_callsign(&call).is_none() {
+        if !valid_spotter(&call) {
             return Err("mycall is not set to a callsign".into());
         }
         if !valid_grid(grid) {
@@ -119,6 +119,18 @@ impl Drop for Uploader {
             let _ = t.join();
         }
     }
+}
+
+/// A callsign, or one with the number of the skimmer (`SQ5TK-2`) for
+/// a station that runs more than one.
+fn valid_spotter(call: &str) -> bool {
+    let base = match call.split_once('-') {
+        Some((base, n)) if matches!(n.len(), 1 | 2) && n.bytes().all(|b| b.is_ascii_digit()) => base,
+        Some(_) => return false,
+        None => call,
+    };
+    // `as_callsign` trims punctuation; the name is sent as it is written.
+    as_callsign(base).as_deref() == Some(base)
 }
 
 fn worker(target: &Target, rx: &Receiver<Spot>, collect: Duration) {
@@ -293,6 +305,18 @@ mod tests {
         let got = h.join().unwrap();
         assert!(got.iter().all(|r| r.ends_with(JSON)));
         drop(u);
+    }
+
+    #[test]
+    fn numbered_skimmer() {
+        let (url, h) = server(&["200 OK"]);
+        let u = Uploader::start(&url, "", "sq5tk-2", "KO02MD").unwrap();
+        u.send(&spot());
+        drop(u);
+        assert!(h.join().unwrap()[0].contains(r#""spotter":"SQ5TK-2-#""#));
+        for bad in ["SQ5TK-", "SQ5TK-X", "SQ5TK-123", "SQ5TK-1-2", "-1", "SQ5TK\""] {
+            assert!(!valid_spotter(bad), "{bad}");
+        }
     }
 
     #[test]

@@ -385,6 +385,10 @@ w pliku konfiguracyjnym: w linii poleceń widzą go inni użytkownicy. Treść t
 "spotter":"SP5XYZ-#","spottedAt":"2026-12-22T18:12:00Z",
 "spotterLocator":"KO02mf","cq":true,"snr":12,"wpm":20}]}` (częstotliwość w MHz).
 
+Jeśli pod jednym znakiem działa kilka skimmerów, ponumeruj je:
+`mycall = SP5XYZ-1`, `mycall = SP5XYZ-2`. Ich spoty idą wtedy jako
+`SP5XYZ-1-#` i `SP5XYZ-2-#`; tak samo nazywa się węzeł DX cluster.
+
 Spoty idą co 5 sekund, jeśli jakieś są. Gdy serwer nie odpowiada, czekają (do
 1000) i są wysyłane później; problemy są wypisywane na stderr. Spoty z nagrań
 (`--source file` i `stdin`) nigdy nie są wysyłane.

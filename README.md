@@ -386,6 +386,10 @@ body is `{"spots":[{"callsign":"SP5ABC/P","frequency":144.0505,
 "spotter":"SP5XYZ-#","spottedAt":"2026-12-22T18:12:00Z",
 "spotterLocator":"KO02mf","cq":true,"snr":12,"wpm":20}]}` (frequency in MHz).
 
+With more than one skimmer under the same callsign, number them:
+`mycall = SP5XYZ-1`, `mycall = SP5XYZ-2`. Their spots are then sent as
+`SP5XYZ-1-#` and `SP5XYZ-2-#`; the DX cluster node takes the same name.
+
 Spots are sent every 5 seconds, when there are any. While the server does not
 answer they wait (up to 1000) and are sent later; problems are printed on
 stderr. Spots from recordings (`--source file` and `stdin`) are never sent.
