@@ -359,6 +359,17 @@ dekodują, obciążenie DSP 17–38% na pasmo na i5-6300U, SIGTERM zatrzymuje
 wszystko. Brakuje: GUI (wybór pasma, kilka wodospadów), `--record` dla wielu
 pasm, ustawienia w pliku konfiguracyjnym.
 
+### Sklejone słowa i kopie silnego sygnału (2026-12-24)
+
+Wywołania bez odstępów (`CQCQCQDESQ5TKSQ5TKSQ5TKPSEK`) są dzielone na słowa:
+znak powtórzony w ciągu albo jeden znak otoczony samymi znanymi słowami
+(`split_run` w `spots.rs`). Wcześniej słowa ponad 20 znaków przepadały.
+Spoty czekają 3 s i kopie sygnału słabsze o 10 dB lub więcej, na innych
+częstotliwościach, są pomijane (przesterowany odbiornik). Lokalne CQ na 2 m
+z HackRF: przed zmianą 0 spotów, po samym dzieleniu 23, z filtrem kopii 1.
+`skimmer bench --runs 12`: Bayes 47,2% → 51,4% stacji (długie przerwy 41,5% →
+56,1%), błędnych znaków 0; dekoder klasyczny bez zmian.
+
 ## Zadania na przyszłość
 
 0. **Pokrycie:** wołający na częstotliwości prowadzącego (dekodowani, ale

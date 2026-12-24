@@ -23,6 +23,24 @@ const MEMORY_SECONDS: f32 = 600.0;
 const MEMORY_BINS: usize = 2;
 /// Default half-width (bins) of the noise-floor window: about ±2 kHz.
 const NOISE_HALF_WIN: usize = 40;
+/// A copy of a station's signal this much weaker, on another frequency, is
+/// made by the receiver (overload), not another station with the same call.
+const GHOST_DB: f32 = 10.0;
+const SURE_GHOST_DB: f32 = 25.0;
+/// Spots wait this long, so that the copies of one signal (which are often
+/// read a moment before the strong original) can be compared with it.
+const HOLD_SECONDS: f32 = 3.0;
+/// How long after a spot weaker copies of it are still recognised.
+const GHOST_SECONDS: f32 = 120.0;
+
+/// A spot waiting to be compared with the other channels.
+struct Held {
+    frame: u64,
+    bin: usize,
+    /// Readings of the call on its channel.
+    count: u32,
+    spot: Spot,
+}
 
 #[derive(Clone, Debug)]
 pub struct ChannelView {
@@ -372,6 +390,9 @@ pub struct Analyzer {
     /// IDLE_SECONDS (common on VHF) gets its channel back with what was read
     /// before, so the readings of several calls add up.
     memory: Vec<(usize, u64, CallTracker, CallTracker)>,
+    held: Vec<Held>,
+    /// Spots passed on lately: (frame, bin, call, SNR).
+    released: Vec<(u64, usize, String, f32)>,
     consumed: u64,
     neural: Option<Arc<neural::Model>>,
     /// Unix time of the first sample (recordings): spot times then follow
@@ -445,6 +466,8 @@ impl Analyzer {
             keep_retired: false,
             retired: Vec::new(),
             memory: Vec::new(),
+            held: Vec::new(),
+            released: Vec::new(),
             consumed: 0,
             start_unix: None,
             neural: None,
@@ -641,6 +664,56 @@ impl Analyzer {
             })
         });
         self.push_spots(new_spots);
+        self.release_spots(false);
+    }
+
+    /// Pass on the spots that have waited long enough (or all of them),
+    /// without the copies of a much stronger signal: a receiver overloaded by
+    /// a nearby station shows it on dozens of other frequencies.
+    fn release_spots(&mut self, all: bool) {
+        let hold = (HOLD_SECONDS * self.fr) as u64;
+        let (frame, remember) = (self.frame, (GHOST_SECONDS * self.fr) as u64);
+        self.released.retain(|r| frame.saturating_sub(r.0) < remember);
+        let mut i = 0;
+        while i < self.held.len() {
+            let h = &self.held[i];
+            if !all && self.frame.saturating_sub(h.frame) < hold {
+                i += 1;
+                continue;
+            }
+            let (call, snr) = (&h.spot.call, h.spot.snr_db);
+            // Nobody calls CQ on two frequencies at once.
+            let twin = self.held.iter().any(|o| {
+                o.bin != h.bin && o.spot.call == *call && o.spot.cq && h.spot.cq && (o.spot.snr_db, h.bin) > (snr, o.bin)
+            });
+            let ghost = twin
+                || self.released.iter().any(|r| r.1 != h.bin && r.2 == *call && r.3 >= snr + GHOST_DB)
+                || self.channels.iter().any(|ch| {
+                    // A signal this much stronger needs to have read the
+                    // call only once: its copies may be read more often.
+                    let reads = if ch.dec.snr_db() >= snr + SURE_GHOST_DB { 1 } else { h.count };
+                    ch.bin != h.bin
+                        && ch.dec.snr_db() >= snr + GHOST_DB
+                        && (ch.calls.count(call) >= reads || ch.calls.better_variant_of(call, h.count))
+                });
+            if ghost {
+                // Not spotted here: a later reading may qualify again. The
+                // twin stays in the list until its own turn.
+                let h = self.held.remove(i);
+                if let Some(ch) = self.channels.iter_mut().find(|ch| ch.bin == h.bin) {
+                    ch.calls.forget_spot(&h.spot.call);
+                }
+            } else {
+                // Its copies must still find it: they are dropped with it.
+                let h = self.held.remove(i);
+                self.held.retain(|o| {
+                    !(o.spot.call == h.spot.call && o.spot.cq && h.spot.cq && o.bin != h.bin && o.spot.snr_db <= h.spot.snr_db)
+                });
+                self.released.push((self.frame, h.bin, h.spot.call.clone(), h.spot.snr_db));
+                self.spots_out.push(h.spot);
+                i = 0;
+            }
+        }
     }
 
     fn now_unix(&self) -> u64 {
@@ -654,14 +727,9 @@ impl Analyzer {
         let now = self.now_unix();
         for (bin, c, snr, wpm) in new_spots {
             let freq_hz = self.refined_freq(bin);
-            self.spots_out.push(Spot {
-                freq_hz,
-                call: c.call,
-                snr_db: snr,
-                wpm,
-                cq: c.cq,
-                unix_time: now,
-            });
+            let count = self.channels.iter().find(|ch| ch.bin == bin).map_or(1, |ch| ch.calls.count(&c.call).max(1));
+            let spot = Spot { freq_hz, call: c.call, snr_db: snr, wpm, cq: c.cq, unix_time: now };
+            self.held.push(Held { frame: self.frame, bin, count, spot });
         }
     }
 
@@ -843,6 +911,7 @@ impl Analyzer {
     /// Flush pending characters at end of input (e.g. file decoding).
     pub fn finish(&mut self) {
         self.run_channels();
+        self.release_spots(true);
         for _ in 0..(self.fr as usize * 2) {
             for ch in self.channels.iter_mut() {
                 ch.dec.process(Complex32::new(0.0, 0.0), self.noise_lin[ch.bin]);

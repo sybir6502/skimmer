@@ -113,8 +113,8 @@ impl Spot {
 pub struct CallTracker {
     words: Vec<String>,
     partial: String,
-    /// Lowest character confidence of `partial`.
-    partial_conf: f32,
+    /// Confidence of each character of `partial`.
+    partial_conf: Vec<f32>,
     seen: HashMap<String, (u32, bool)>, // count, seen in CQ/DE/TEST context
     /// Per call: readings as a calling station ("CQ TEST <CALL>",
     /// "<CALL> TEST") and as a station being answered ("<CALL> 5NN 28").
@@ -158,17 +158,26 @@ impl CallTracker {
             if ch == ' ' {
                 if !self.partial.is_empty() {
                     let w = std::mem::take(&mut self.partial);
-                    let sure = self.partial_conf >= min_conf();
+                    let conf = std::mem::take(&mut self.partial_conf);
+                    let mut at = 0;
                     for piece in split_glued(&w) {
+                        // The pieces follow each other in the word.
+                        let end = at + piece.len();
+                        let sure = conf[at..end].iter().all(|&p| p >= min_conf());
+                        at = end;
                         self.word(piece, sure, frame, respot_frames, &mut out);
                     }
                 }
             } else {
                 let p = conf.and_then(|c| c.get(i)).copied().unwrap_or(1.0);
-                self.partial_conf = if self.partial.is_empty() { p } else { self.partial_conf.min(p) };
+                if !ch.is_ascii() {
+                    continue;
+                }
                 self.partial.push(ch);
-                if self.partial.len() > 20 {
+                self.partial_conf.push(p);
+                if self.partial.len() > MAX_WORD {
                     self.partial.clear();
+                    self.partial_conf.clear();
                 }
             }
         }
@@ -382,14 +391,128 @@ fn min_conf() -> f32 {
     *V.get_or_init(|| std::env::var("SKIMMER_CONF_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(0.5))
 }
 
+/// Longest run of characters without a space that is kept as a word. Many
+/// operators (and memory keyers) send a whole call without word spaces:
+/// "CQCQCQDESQ5TKSQ5TKSQ5TKPSEK".
+const MAX_WORD: usize = 80;
+/// Words longer than this are split only when all of it makes sense
+/// (`split_run`): in a long run of noise a callsign turns up by chance.
+const MAX_LOOSE: usize = 20;
+
 /// Words that a fast sender often runs into the callsign next to them.
-const GLUE_WORDS: &[&str] = &["TEST", "QRZ", "5NN", "CQ", "DE", "TU"];
+const GLUE_WORDS: &[&str] = &["TEST", "QRZ", "5NN", "CQ", "DE", "TU", "PSE"];
+
+/// Words a run without spaces is made of, besides callsigns.
+const RUN_WORDS: &[&str] = &["TEST", "QRZ", "PSE", "CQ", "DE", "DX", "TU", "UP", "KN", "AR", "SK", "K"];
+
+/// `s` split into `RUN_WORDS` from the start; `None` if anything is left over.
+fn run_words(s: &str) -> Option<Vec<String>> {
+    if s.is_empty() {
+        return Some(Vec::new());
+    }
+    RUN_WORDS.iter().find_map(|w| {
+        let mut rest = run_words(s.strip_prefix(w)?)?;
+        rest.insert(0, w.to_string());
+        Some(rest)
+    })
+}
+
+/// The text between callsigns in a run: known words, or known words at the
+/// ends with misread characters left between them.
+fn run_gap(s: &str) -> Vec<String> {
+    if let Some(v) = run_words(s) {
+        return v;
+    }
+    if as_callsign(s).is_some() {
+        return vec![s.to_string()];
+    }
+    // The longest known tail ("..DE" before a call; a lone K is more likely
+    // the end of a misread call), then the longest head.
+    let tail = (1..s.len()).find(|&i| &s[i..] != "K" && run_words(&s[i..]).is_some()).unwrap_or(s.len());
+    let head = (1..tail).rev().find(|&i| run_words(&s[..i]).is_some()).unwrap_or(0);
+    let mut v = run_words(&s[..head]).unwrap_or_default();
+    v.push(s[head..tail].to_string());
+    v.extend(run_words(&s[tail..]).unwrap_or_default());
+    v
+}
+
+/// Split a run without word spaces: a callsign sent at least twice in it
+/// ("DESQ5TKSQ5TKPSEK"), or once with nothing but known words around it.
+/// `None` if there is no such callsign and the run is not all known words.
+fn split_run(w: &str) -> Option<Vec<String>> {
+    if !w.is_ascii() {
+        return None;
+    }
+    if let Some(v) = run_words(w) {
+        return (v.len() > 1).then_some(v);
+    }
+    // The repeated callsign that covers most of the run: SQ5TK rather than
+    // its part Q5TK or the shifted Q5TKS.
+    let known = |s: &str| s.is_empty() || run_words(s).is_some();
+    let mut best: Option<((usize, bool), &str)> = None;
+    for len in 4..=12.min(w.len() / 2) {
+        for i in 0..=w.len() - len {
+            let call = &w[i..i + len];
+            if w.find(call) != Some(i) || as_callsign(call).as_deref() != Some(call) {
+                continue;
+            }
+            let n = w.matches(call).count();
+            if n < 2 {
+                continue;
+            }
+            let last = w.rfind(call).unwrap_or(i) + len;
+            let rank = (n * len, known(&w[..i]) && known(&w[last..]));
+            if best.is_none_or(|b| rank > b.0) {
+                best = Some((rank, call));
+            }
+        }
+    }
+    if let Some((_, call)) = best {
+        let mut out = Vec::new();
+        for (k, gap) in w.split(call).enumerate() {
+            if k > 0 {
+                out.push(call.to_string());
+            }
+            if !gap.is_empty() {
+                out.extend(run_gap(gap));
+            }
+        }
+        return Some(out);
+    }
+    // One callsign: only known words before and after it, some of them
+    // before. Of several readings the one in the call database, then one
+    // without a four-letter suffix (SP5DNA K, not SP5DNAK), then the longest.
+    let long_suffix = |c: &str| c.len() - c.rfind(|x: char| x.is_ascii_digit()).map_or(0, |p| p + 1) > 3;
+    let mut one: Option<((bool, bool, usize), Vec<String>)> = None;
+    for len in 4..=12.min(w.len()) {
+        for i in 1..=w.len() - len {
+            let call = &w[i..i + len];
+            if as_callsign(call).as_deref() != Some(call) {
+                continue;
+            }
+            let (Some(mut v), Some(after)) = (run_words(&w[..i]), run_words(&w[i + len..])) else { continue };
+            let rank = (scp_known(call) == Some(true), !long_suffix(call), len);
+            if one.as_ref().is_none_or(|o| rank > o.0) {
+                v.push(call.to_string());
+                v.extend(after);
+                one = Some((rank, v));
+            }
+        }
+    }
+    one.map(|o| o.1)
+}
 
 /// Split a word that is not a callsign at the common words inside it, when
 /// that yields a callsign: "CQRZ9LR" -> CQ RZ9LR, "NQDEOH2CIP" -> NQ DE OH2CIP,
 /// "TESTIT9JYI" -> TEST IT9JYI. Other words are returned unchanged.
 pub fn split_glued(w: &str) -> Vec<String> {
-    if w.len() < 5 || as_callsign(w).is_some() {
+    if w.len() < 4 || as_callsign(w).is_some() {
+        return vec![w.to_string()];
+    }
+    if let Some(v) = split_run(w) {
+        return v;
+    }
+    if w.len() > MAX_LOOSE {
         return vec![w.to_string()];
     }
     for g in GLUE_WORDS {
@@ -544,6 +667,35 @@ mod tests {
         let c = t.feed("CQRZ9LR TEST CQRZ9LR TEST ", 0, 1000);
         assert_eq!(c.len(), 1);
         assert_eq!(c[0].call, "RZ9LR");
+    }
+
+    #[test]
+    fn whole_call_without_spaces() {
+        let run = "CQCQCQDESQ5TKSQ5TKSQ5TKPSEK";
+        assert_eq!(split_glued(run), ["CQ", "CQ", "CQ", "DE", "SQ5TK", "SQ5TK", "SQ5TK", "PSE", "K"]);
+        assert_eq!(split_glued("CQDE"), ["CQ", "DE"]);
+        assert_eq!(split_glued("SQ5TKPSEK"), ["SQ5TK", "PSE", "K"]);
+        assert_eq!(split_glued("CQCQDEOK1RR/POK1RR/PK"), ["CQ", "CQ", "DE", "OK1RR/P", "OK1RR/P", "K"]);
+        assert_eq!(split_glued("CQCQDESP5DNAPSEK"), ["CQ", "CQ", "DE", "SP5DNA", "PSE", "K"]);
+        assert_eq!(split_glued("CQCQDESP5DNAK"), ["CQ", "CQ", "DE", "SP5DNA", "K"]);
+        // One copy misread: the other two still count.
+        assert_eq!(split_glued("CQDESQ5TKSQHTKSQ5TKK"), ["CQ", "DE", "SQ5TK", "SQHTK", "SQ5TK", "K"]);
+        // The pieces always add up to the word (the confidences rely on it).
+        for w in [run, "QCQCQDESQ5TKSQ5TKSQ5TKPI", "TESTING", "ESQESTKSQ5TKEEQEITKPSEK", "NQDEOH2CIP", "SQ5TKSQ5TK"] {
+            assert_eq!(split_glued(w).concat(), w);
+        }
+        // A callsign by chance in a long run of noise is not picked out.
+        let noise = "T4E57FAHSDEZH0IDEIFAETSOC4T5352IJAUNETTJ";
+        assert_eq!(split_glued(noise), [noise]);
+        // Sent once, all in one run: spotted, as CQ.
+        let mut t = CallTracker::default();
+        let c = t.feed("CQCQCQDESQ5TKSQ5TKSQ5TKPSEK ", 0, 1000);
+        assert_eq!(c.iter().map(|c| (c.call.as_str(), c.cq)).collect::<Vec<_>>(), [("SQ5TK", true)]);
+        // An uncertain character spoils only the piece it is in.
+        let mut t = CallTracker::default();
+        let mut conf = vec![1.0; 28];
+        conf[1] = 0.1;
+        assert_eq!(t.feed_conf("CQCQCQDESQ5TKSQ5TKSQ5TKPSEK ", Some(&conf), 0, 1000).len(), 1);
     }
 
     #[test]
