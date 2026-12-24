@@ -381,6 +381,13 @@ Porównanie z wersją sprzed obu zmian (489aa55): `bench --runs 12` Bayes 47,2% 
 52,1%, błędnych 0. Po 20 minut nagrań 40 m z HL2 (Bayes): wieczór 18 → 19 spotów,
 ranek 9 → 15, żadna stacja nie ubyła; klasyczny 14 → 14 i 9 → 8 (ubył powtórzony
 spot R1OA). Na 15 m i 12 m obie wersje bez spotów, więc te nagrania nic nie mówią.
+Z RBN (`rbn_eval.py`, 23.12 22:00–22:59 UTC, 7 MHz, 45 pobliskich stacji): przed
+i po zmianach 87% / 24% (13 z 15 znaków, 11 z 45 stacji), klasyczny 93% / 24%.
+Zmiany pomagają przy sklejonym nadawaniu i silnych sygnałach, a tu ich nie było.
+Większości brakujących stacji pobliskie skimmery RBN też nie słyszały mocno
+(zwykle 7–19 dB). Po drodze trzaski (ciąg kropek) dały fałszywy `5H5H`: powtórzony
+„znak” z samych kropek liczy się tylko, gdy jest w bazie albo w ciągu z CQ, DE,
+TEST, QRZ (`only_dots`), a niepewne odczyty tylko przy CQ/DE.
 Kilka skimmerów pod jednym znakiem numeruje się w konfiguracji: `mycall = SQ5TK-1`.
 
 ## Zadania na przyszłość

@@ -251,14 +251,15 @@ impl CallTracker {
                 .last()
                 .map(|p| CONTEXT_BEFORE.contains(&p.as_str()))
                 .unwrap_or(false);
-            // Two uncertain readings that agree are as good as a certain one.
+            // Two uncertain readings that agree are as good as a certain one,
+            // next to CQ or DE: clicks read as dots repeat too (5H5H).
             let mut ctx = ctx;
             let sure = sure || {
                 let h = self.unsure.entry(call.clone()).or_insert((0, false));
                 h.0 += 1;
                 h.1 |= ctx;
                 ctx = h.1;
-                self.repeats && h.0 >= 2
+                self.repeats && h.0 >= 2 && h.1
             };
             if sure {
                 // Calling CQ: the call follows CQ/TEST/QRZ, or DE after CQ
@@ -455,6 +456,13 @@ fn run_gap(s: &str) -> Vec<String> {
     v
 }
 
+/// Clicks are read as runs of dots, which repeat like a call ("5H5H5H5H").
+/// Real calls of dots alone exist (S55HI): they count in the call database
+/// or in a run with CQ or DE.
+fn only_dots(call: &str) -> bool {
+    call.bytes().all(|c| b"EISH5".contains(&c)) && scp_known(call) != Some(true)
+}
+
 /// Split a run without word spaces: a callsign sent at least twice in it
 /// ("DESQ5TKSQ5TKPSEK"), or once with nothing but known words around it.
 /// `None` if there is no such callsign and the run is not all known words.
@@ -468,11 +476,12 @@ fn split_run(w: &str) -> Option<Vec<String>> {
     // The repeated callsign that covers most of the run: SQ5TK rather than
     // its part Q5TK or the shifted Q5TKS.
     let known = |s: &str| s.is_empty() || run_words(s).is_some();
+    let clicks = !["CQ", "DE", "TEST", "QRZ"].iter().any(|k| w.contains(k));
     let mut best: Option<((usize, bool), &str)> = None;
     for len in 4..=12.min(w.len() / 2) {
         for i in 0..=w.len() - len {
             let call = &w[i..i + len];
-            if w.find(call) != Some(i) || as_callsign(call).as_deref() != Some(call) {
+            if w.find(call) != Some(i) || as_callsign(call).as_deref() != Some(call) || (clicks && only_dots(call)) {
                 continue;
             }
             let n = w.matches(call).count();
@@ -689,6 +698,14 @@ mod tests {
     }
 
     #[test]
+    fn clicks_are_not_a_repeated_call() {
+        for w in ["5H5H5H5H5H5H", "S55H5H5H5HS555H5H"] {
+            assert!(!split_glued(w).iter().any(|p| as_callsign(p).is_some()), "{w}");
+        }
+        assert_eq!(split_glued("CQDES55HIS55HIK"), ["CQ", "DE", "S55HI", "S55HI", "K"]);
+    }
+
+    #[test]
     fn repeated_uncertain_readings_count() {
         let feed = |repeats, text: &str| {
             let mut t = CallTracker { repeats, ..Default::default() };
@@ -700,6 +717,7 @@ mod tests {
         assert_eq!(feed(true, cq), [("SP5POT".to_string(), true)]);
         assert!(feed(false, cq).is_empty());
         assert!(feed(true, "CQ DE SP5POT K ").is_empty());
+        assert!(feed(true, &"SP5POT ".repeat(9)).is_empty());
     }
 
     #[test]
