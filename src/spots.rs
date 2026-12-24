@@ -116,6 +116,11 @@ pub struct CallTracker {
     /// Confidence of each character of `partial`.
     partial_conf: Vec<f32>,
     seen: HashMap<String, (u32, bool)>, // count, seen in CQ/DE/TEST context
+    /// Readings below `min_conf()`: count, seen in context.
+    unsure: HashMap<String, (u32, bool)>,
+    /// An uncertain reading that repeats an earlier one counts (set for the
+    /// Bayesian decoder, whose doubt is often only about the last letter).
+    pub repeats: bool,
     /// Per call: readings as a calling station ("CQ TEST <CALL>",
     /// "<CALL> TEST") and as a station being answered ("<CALL> 5NN 28").
     role: HashMap<String, (u32, u32)>,
@@ -246,6 +251,15 @@ impl CallTracker {
                 .last()
                 .map(|p| CONTEXT_BEFORE.contains(&p.as_str()))
                 .unwrap_or(false);
+            // Two uncertain readings that agree are as good as a certain one.
+            let mut ctx = ctx;
+            let sure = sure || {
+                let h = self.unsure.entry(call.clone()).or_insert((0, false));
+                h.0 += 1;
+                h.1 |= ctx;
+                ctx = h.1;
+                self.repeats && h.0 >= 2
+            };
             if sure {
                 // Calling CQ: the call follows CQ/TEST/QRZ, or DE after CQ
                 // ("CQ CQ DE SP5A"); a repeated call counts as its first.
@@ -338,6 +352,11 @@ impl CallTracker {
     /// How many times `call` was read on this channel.
     pub fn count(&self, call: &str) -> u32 {
         self.seen.get(call).map_or(0, |e| e.0)
+    }
+
+    /// True if `call` was read on this channel, however uncertainly.
+    pub fn heard(&self, call: &str) -> bool {
+        self.seen.contains_key(call) || self.unsure.contains_key(call)
     }
 
     /// True if a call read on this channel makes `call`, read `count`
@@ -667,6 +686,20 @@ mod tests {
         let c = t.feed("CQRZ9LR TEST CQRZ9LR TEST ", 0, 1000);
         assert_eq!(c.len(), 1);
         assert_eq!(c[0].call, "RZ9LR");
+    }
+
+    #[test]
+    fn repeated_uncertain_readings_count() {
+        let feed = |repeats, text: &str| {
+            let mut t = CallTracker { repeats, ..Default::default() };
+            let got = t.feed_conf(text, Some(&vec![0.4; text.len()]), 1, 1000);
+            assert!(t.heard("SP5POT"));
+            got.iter().map(|c| (c.call.clone(), c.cq)).collect::<Vec<_>>()
+        };
+        let cq = "CQ CQ CQ DE SP5POT SP5POT SP5POT K ";
+        assert_eq!(feed(true, cq), [("SP5POT".to_string(), true)]);
+        assert!(feed(false, cq).is_empty());
+        assert!(feed(true, "CQ DE SP5POT K ").is_empty());
     }
 
     #[test]

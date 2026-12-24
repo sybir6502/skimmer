@@ -370,6 +370,19 @@ z HackRF: przed zmianą 0 spotów, po samym dzieleniu 23, z filtrem kopii 1.
 `skimmer bench --runs 12`: Bayes 47,2% → 51,4% stacji (długie przerwy 41,5% →
 56,1%), błędnych znaków 0; dekoder klasyczny bez zmian.
 
+Poprawka z tego samego dnia: CQ `SP5POT` (60 dB) dało spot na częstotliwości
+kopii, a na właściwej żadnego, bo Bayes dawał ostatniej literze pewność ok.
+0,4 (próg 0,5) i odczyty się nie liczyły. Teraz:
+* powtórzony zgodny odczyt się liczy (`CallTracker::repeats`, tylko Bayes);
+* znak zgłoszony przez kopię dostaje częstotliwość i siłę silnego oryginału,
+  który ten znak odczytał, choćby niepewnie (`heard`, `release_spots`).
+
+Porównanie z wersją sprzed obu zmian (489aa55): `bench --runs 12` Bayes 47,2% →
+52,1%, błędnych 0. Po 20 minut nagrań 40 m z HL2 (Bayes): wieczór 18 → 19 spotów,
+ranek 9 → 15, żadna stacja nie ubyła; klasyczny 14 → 14 i 9 → 8 (ubył powtórzony
+spot R1OA). Na 15 m i 12 m obie wersje bez spotów, więc te nagrania nic nie mówią.
+Kilka skimmerów pod jednym znakiem numeruje się w konfiguracji: `mycall = SQ5TK-1`.
+
 ## Zadania na przyszłość
 
 0. **Pokrycie:** wołający na częstotliwości prowadzącego (dekodowani, ale

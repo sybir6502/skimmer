@@ -30,6 +30,10 @@ const SURE_GHOST_DB: f32 = 25.0;
 /// Spots wait this long, so that the copies of one signal (which are often
 /// read a moment before the strong original) can be compared with it.
 const HOLD_SECONDS: f32 = 3.0;
+/// A station is not spotted again on its channel for this long.
+const RESPOT_SECONDS: f32 = 600.0;
+/// Nearer than this a strong signal is a caller, not the original of a copy.
+const COPY_HZ: f64 = 500.0;
 /// How long after a spot weaker copies of it are still recognised.
 const GHOST_SECONDS: f32 = 120.0;
 
@@ -278,6 +282,7 @@ impl Channel {
                     hv.frame(ctx.fr, inp.frame, v.map(|x| x * a), keyed, &t, &conf, ch);
                 }
                 if !t.is_empty() {
+                    self.calls.repeats = true;
                     cands = self.calls.feed_conf(&t, Some(&conf), inp.frame, ctx.respot);
                 }
             } else if !txt.is_empty() {
@@ -602,7 +607,7 @@ impl Analyzer {
         let ctx = Ctx {
             neural: self.neural.as_ref(),
             fr: self.fr,
-            respot: (self.fr * 600.0) as u64,
+            respot: (RESPOT_SECONDS * self.fr) as u64,
             idle_frames: IDLE_SECONDS * self.fr,
         };
         let n = self.channels.len();
@@ -673,6 +678,7 @@ impl Analyzer {
     fn release_spots(&mut self, all: bool) {
         let hold = (HOLD_SECONDS * self.fr) as u64;
         let (frame, remember) = (self.frame, (GHOST_SECONDS * self.fr) as u64);
+        let respot = (RESPOT_SECONDS * self.fr) as u64;
         self.released.retain(|r| frame.saturating_sub(r.0) < remember);
         let mut i = 0;
         while i < self.held.len() {
@@ -682,6 +688,31 @@ impl Analyzer {
                 continue;
             }
             let (call, snr) = (&h.spot.call, h.spot.snr_db);
+            // Read on a copy only: the spot belongs to the strong original.
+            let original = self
+                .channels
+                .iter()
+                .filter(|ch| (self.bin_freq(ch.bin as f64) - h.spot.freq_hz).abs() > COPY_HZ)
+                .filter(|ch| ch.dec.snr_db() >= snr + SURE_GHOST_DB && ch.calls.heard(call))
+                .max_by(|a, b| a.dec.snr_db().total_cmp(&b.dec.snr_db()))
+                .map(|ch| (ch.bin, ch.dec.snr_db(), ch.dec.wpm(), ch.calls.recently_spotted(call, frame, respot)));
+            if let Some((bin, snr_db, wpm, false)) = original {
+                let freq_hz = self.refined_freq(bin);
+                let call = call.clone();
+                let copy = self.held[i].bin;
+                let cq = self.held.iter().any(|o| o.spot.call == call && o.spot.cq);
+                for ch in self.channels.iter_mut() {
+                    if ch.bin == bin {
+                        ch.calls.mark_spotted(&call, frame);
+                    } else if ch.bin == copy {
+                        ch.calls.forget_spot(&call);
+                    }
+                }
+                let h = &mut self.held[i];
+                h.bin = bin;
+                h.spot = Spot { freq_hz, snr_db, wpm, cq, ..h.spot.clone() };
+                continue;
+            }
             // Nobody calls CQ on two frequencies at once.
             let twin = self.held.iter().any(|o| {
                 o.bin != h.bin && o.spot.call == *call && o.spot.cq && h.spot.cq && (o.spot.snr_db, h.bin) > (snr, o.bin)
@@ -691,10 +722,10 @@ impl Analyzer {
                 || self.channels.iter().any(|ch| {
                     // A signal this much stronger needs to have read the
                     // call only once: its copies may be read more often.
-                    let reads = if ch.dec.snr_db() >= snr + SURE_GHOST_DB { 1 } else { h.count };
+                    let sure = ch.dec.snr_db() >= snr + SURE_GHOST_DB && ch.calls.heard(call);
                     ch.bin != h.bin
                         && ch.dec.snr_db() >= snr + GHOST_DB
-                        && (ch.calls.count(call) >= reads || ch.calls.better_variant_of(call, h.count))
+                        && (sure || ch.calls.count(call) >= h.count || ch.calls.better_variant_of(call, h.count))
                 });
             if ghost {
                 // Not spotted here: a later reading may qualify again. The
@@ -776,7 +807,7 @@ impl Analyzer {
             if let (Some(st), Some(m)) = (c.nn.as_mut(), self.neural.as_ref()) {
                 st.flush(m);
                 let (t, conf) = st.take_new_conf();
-                for call in c.feed_nn(&t, Some(&conf), self.frame, (self.fr * 600.0) as u64) {
+                for call in c.feed_nn(&t, Some(&conf), self.frame, (RESPOT_SECONDS * self.fr) as u64) {
                     new_spots.push((c.bin, call, c.dec.snr_db(), c.dec.wpm()));
                 }
             }
