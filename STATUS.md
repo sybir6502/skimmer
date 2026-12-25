@@ -390,6 +390,25 @@ Większości brakujących stacji pobliskie skimmery RBN też nie słyszały mocn
 TEST, QRZ (`only_dots`), a niepewne odczyty tylko przy CQ/DE.
 Kilka skimmerów pod jednym znakiem numeruje się w konfiguracji: `mycall = SQ5TK-1`.
 
+### Test w terenie na 2 m (2026-12-25)
+
+Malina z HackRF w Siedlcach, FT-817 w terenie, wołania ok. 23 WPM, czas UTC.
+
+| Odległość | Moc | Godzina | kHz | SNR |
+|---|---|---|---|---|
+| ok. 1000 m | najniższa | 15:37:09 | 144100 | 59 dB |
+| ok. 1000 m | średnia | 15:38:52 | 144100 | 61 dB |
+| ok. 1500 m, drzewa | najniższa | 15:42:43 | 144115 | 61 dB |
+| ok. 1500 m, drzewa | najniższa | 15:44:20 | 144115 | 60 dB |
+| ok. 1500 m, drzewa | najniższa | 15:44:41 | 144115 | 52–57 dB |
+
+Znak odczytany w każdym wołaniu, spoty na właściwych częstotliwościach
+(15:39 i 15:40). Zapas do granicy dekodera to ok. 50 dB, więc test nic nie mówi
+o czułości: trzeba 5–10 km albo tłumika. Do poprawy: słowa sklejają się
+(`CQCQCQDESQ5TKSQ5TK`), a wołanie z 15:37 nie dało spota mimo dobrze
+odczytanego znaku (przyczyna niesprawdzona). Przy ok. 60 dB tekst sygnału
+pojawia się też w kanałach 9–39 kHz dalej (bez spotów).
+
 ## Słowa dla innych programów (2026-12-25)
 
 `--words-port` (na żywo) i `skimmer words` (z nagrania) podają każde odczytane
@@ -410,6 +429,11 @@ wymiany 119 zamiast 110, stacji 111 zamiast 98, opóźnienie bez zmian.
 
 `--bands` z `--record` zapisuje osobny plik na pasmo. Tak nagra się TTC
 2026-12-29 (80 i 40 m naraz, `ttc.timer` w Siedlcach, wynik w `rec/`).
+
+Próba `--audio-port` na żywym HL2 (2026-12-25, 40 m, dwaj słuchacze naraz na dwóch
+komputerach): dźwięk po przestrojeniu po 18–99 ms (mediana 22 i 48), odstępy
+między blokami wahają się zwykle do 90 ms, dwa razy ok. 175 ms, więc zapas
+0,12 s w ContestCompanion może czasem nie wystarczyć. Obciążenie bez zmian (DSP 10%).
 
 ## Zadania na przyszłość
 
