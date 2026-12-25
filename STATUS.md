@@ -67,8 +67,8 @@ Poprawka: `--join` (pary nadań z 0,5–3 s szumu między nimi, etykieta ze spac
 
 ### Hermes Lite 2 (`--source hl2`)
 
-* Moduł `src/hl2.rs`: wykrywanie rozgłoszeniem UDP, protokół 1, tylko odbiór
-  (MOX nigdy nie ustawiany, drive 0), wzmocnienie LNA, filtry N2ADR według pasma.
+* Moduł `src/hl2.rs`: wykrywanie rozgłoszeniem UDP, protokół 1, odbiór
+  (MOX nieustawiany i drive 0, chyba że włączono nadawanie, zob. „Nadawanie przez HL2”), wzmocnienie LNA, filtry N2ADR według pasma.
 * Sprawdzone z prawdziwym HL2 (gateware 73.2, 192.168.1.21) na 40 m: decode
   i GUI czytają stacje. I/Q z radia jest lustrzane względem pozostałych źródeł,
   dlatego jest sprzęgane (sprawdzone przestrojeniem o 3 kHz: stacje zostają
@@ -447,6 +447,30 @@ Próba `--audio-port` na żywym HL2 (2026-12-25, 40 m, dwaj słuchacze naraz na 
 komputerach): dźwięk po przestrojeniu po 18–99 ms (mediana 22 i 48), odstępy
 między blokami wahają się zwykle do 90 ms, dwa razy ok. 175 ms, więc zapas
 0,12 s w ContestCompanion może czasem nie wystarczyć. Obciążenie bez zmian (DSP 10%).
+
+## Nadawanie przez HL2 (`transmit.rs`, `--tx-port`, `--tx-drive`)
+
+Od 2026-12-25, **na prawdziwym HL2 jeszcze nieuruchomione**. Decyzja użytkownika: najpierw
+wspólnie sprawdzamy cały tor antenowy i stroimy, co trzeba. Do tego czasu nie dawać
+`--tx-drive` nigdzie. Samo `--tx-port` to próba na sucho: MOX nigdy nie jest ustawiany.
+
+* ContestCompanion wysyła `send HZ WPM TEKST`, skimmer kluczuje nośną (obwiednia 5 ms,
+  próbki 48 kHz w pakietach, które i tak idą do radia). Filtry N2ADR przełączają się 30 ms
+  przed MOX, a drive i PA są niezerowe tylko z MOX.
+* Zabezpieczenia: port tylko lokalny, pasma odbierane i amatorskie, bez latarni, najwyżej
+  25 s, stop przy rozłączeniu klienta, końcu programu, SWR > 3 (dwa razy po 0,1 s),
+  > 50 °C i przerwie w danych > 80 ms.
+* Rejestry porównane z Quiskiem 4.2.51 i biblioteką radio-utils-protocol (0x09 drive i PA, 0x0e LNA
+  w czasie nadawania −12 dB, 0x17 bufor 20 ms, telemetria mocy i temperatury). Tabela
+  mocy z Quiska, dla płytki filtrów E3.
+* Sprawdzone na sztucznym HL2 (UDP): z obwiedni odczytany nadany tekst, bez MOX
+  żadnych próbek, po Ctrl-C ostatnie ramki bez MOX, bez nadawania pakiety identyczne jak dotąd.
+* **Do sprawdzenia, po kolei:** (1) próba na sucho na prawdziwym HL2, czy odbiór i dekodowanie
+  bez zmian; (2) sztuczne obciążenie, `--tx-drive 1`: moc miernikiem i z telemetrii, czystość
+  tonu, tempo, stop; (3) na obciążeniu `kill -9` skimmera w czasie nadawania: po jakim
+  czasie radio samo wyłączy nadajnik (układ watchdog w HL2, czas nieznany); (4) antena: SWR na każdym
+  paśmie; (5) ile traci odbiór na innych pasmach, gdy nadajemy, i czy skimmer nie spotuje
+  własnych nadań.
 
 ## Zadania na przyszłość
 

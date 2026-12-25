@@ -185,10 +185,34 @@ target/release/skimmer --source hl2 --hl2-addr 192.168.1.21 --freq 3530
   `--rate 48000 --span 40`: too much for most VPNs, so run the skimmer next
   to the radio and reach only its telnet port remotely. The GUI still shows
   one band.
-* Otherwise only receiver 1 is used. The skimmer never keys the radio: MOX
-  stays off and the TX drive level at 0.
+* Otherwise only receiver 1 is used. The skimmer does not key the radio: MOX
+  stays off and the TX drive level at 0, unless `--tx-port` and `--tx-drive` are
+  both given (below).
 * Only one program can receive from the radio at a time; if it is busy, close
   the other program (SparkSDR, Quisk, …) first.
+
+#### Transmitting CW (experimental)
+
+**Not tried on the air yet**, only with a simulated radio. A program that an operator sits
+at, such as [ContestCompanion](https://github.com/sybir6502/ContestCompanion), can
+send short CW texts with the HL2 while the skimmer goes on receiving:
+
+```sh
+skimmer decode --source hl2 --bands 7028 --words-port 7373 --tx-port 7375                # rehearsal
+skimmer decode --source hl2 --bands 7028 --words-port 7373 --tx-port 7375 --tx-drive 1   # transmits
+```
+
+Without `--tx-drive` (1 to 15) everything runs but nothing is transmitted. The port is
+open to programs on the same computer only; from another one use an ssh tunnel
+(`ssh -L 7375:127.0.0.1:7375 ...`). The commands are described in `src/transmit.rs`.
+
+It sends only on the bands being received, inside the amateur bands of IARU region 1 and not
+on the NCDXF beacon frequencies, at most 25 s at a time, and only with the N2ADR filter board.
+A transmission ends at once on `stop`, when the program that began it
+disconnects, when the skimmer ends, when the SWR stays above 3, when the
+radio is hotter than 50 °C or when data to it pauses. Before connecting an antenna try it
+with a dummy load at the lowest drive. The licence and the rules for
+remote operation are your responsibility.
 
 ### Audio from a transceiver
 

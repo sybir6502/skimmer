@@ -16,6 +16,7 @@ mod upload;
 mod web;
 mod words;
 mod hl2;
+mod transmit;
 mod siggen;
 mod gui;
 mod morse;
@@ -23,7 +24,7 @@ mod record;
 mod source;
 mod spots;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use clap::{CommandFactory, FromArgMatches};
 use engine::{Engine, EngineConfig, Shared};
@@ -150,6 +151,12 @@ pub struct RunArgs {
     /// Hermes Lite 2: do not switch the N2ADR filter board by band
     #[arg(long)]
     pub hl2_no_filters: bool,
+    /// Hermes Lite 2: let programs on this computer send CW through this TCP port, with skimmer decode --bands (0 = off). Without --tx-drive only a rehearsal, nothing is transmitted
+    #[arg(long, default_value_t = 0)]
+    pub tx_port: u16,
+    /// Hermes Lite 2: transmitter drive, 1 to 15 (0 = never transmit). Check the antenna first
+    #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u8).range(0..=15))]
+    pub tx_drive: u8,
     /// Audio: capture device (ALSA name, e.g. plughw:CARD=Device,DEV=0; auto = first USB sound card)
     #[arg(long, default_value = "auto")]
     pub audio_device: String,
@@ -672,6 +679,8 @@ fn localize_run_args(cmd: clap::Command) -> clap::Command {
             "hl2_addr" => M::ArgHl2Addr,
             "hl2_gain" => M::ArgHl2Gain,
             "hl2_no_filters" => M::ArgHl2NoFilters,
+            "tx_port" => M::ArgTxPort,
+            "tx_drive" => M::ArgTxDrive,
             "audio_device" => M::ArgAudioDevice,
             "audio_mode" => M::ArgAudioMode,
             "cw_pitch" => M::ArgCwPitch,
@@ -878,7 +887,9 @@ fn decode_bands(
 ) -> Result<()> {
     let SourceKind::Hl2(hl2_cfg) = &cfg.source else { unreachable!() };
     let freqs: Vec<f64> = r.bands.iter().map(|f| f * 1e3).collect();
-    let (streams, dev) = hl2::open_multi(hl2_cfg, cfg.rate, &freqs)?;
+    let tx = (r.tx_port != 0).then(|| transmit::Transmitter::new(r.tx_drive));
+    anyhow::ensure!(tx.is_none() || hl2_cfg.n2adr, "--tx-port: not without the filters (--hl2-no-filters)");
+    let (streams, dev) = hl2::open_multi(hl2_cfg, cfg.rate, &freqs, tx.clone())?;
     eprintln!("HL2: {}", dev.describe());
     let mut engines = Vec::new();
     let mut shareds = Vec::new();
@@ -902,11 +913,23 @@ fn decode_bands(
     };
     segments(&shareds);
     interrupt::install();
+    if let Some(tx) = &tx {
+        let bands = shareds.clone();
+        let heard = move |hz: f64| bands.iter().any(|s| {
+            let (lo, hi) = s.lock().unwrap().freq_range;
+            (lo..=hi).contains(&hz)
+        });
+        let port = transmit::serve(r.tx_port, tx.clone(), heard).with_context(|| format!("--tx-port {}", r.tx_port))?;
+        eprintln!("TX: port {port} of this computer, {}", if r.tx_drive == 0 { "rehearsal only".into() } else { format!("drive {}: TRANSMITS", r.tx_drive) });
+    }
     let mut ticks = 0u32;
     loop {
         std::thread::sleep(std::time::Duration::from_millis(100));
         let lost = shareds.iter().any(|s| s.lock().unwrap().finished);
         if interrupt::requested() || lost {
+            if let Some(tx) = &tx {
+                tx.close();
+            }
             for e in engines {
                 e.stop();
             }
@@ -1005,6 +1028,8 @@ fn decode(r: RunArgs) -> Result<()> {
             }
         }
     });
+    anyhow::ensure!(r.tx_port != 0 || r.tx_drive == 0, "--tx-drive needs --tx-port");
+    anyhow::ensure!(r.tx_port == 0 || (r.source == SourceArg::Hl2 && !r.bands.is_empty()), "--tx-port: with --source hl2 and --bands");
     if r.bands.len() > 1 || (r.bands.len() == 1 && r.source == SourceArg::Hl2) {
         anyhow::ensure!(r.source == SourceArg::Hl2, "--bands: --source hl2 only");
         anyhow::ensure!(r.record_split.is_none(), "--bands: --record-split is not supported");

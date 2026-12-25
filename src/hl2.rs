@@ -1,16 +1,18 @@
-//! Hermes Lite 2 over Ethernet (openHPSDR protocol 1), receive only.
+//! Hermes Lite 2 over Ethernet (openHPSDR protocol 1).
 //!
 //! The radio is found by a UDP broadcast to port 1024 (or addressed
 //! directly), configured with command-and-control (C&C) frames and then
 //! streams 24-bit I/Q from up to four receivers. The reader turns that stream into
 //! 32-bit float I/Q (`SampleFormat::Cf32`), so the engine treats it like any
-//! other byte source. MOX is never set and the TX drive level is kept at 0:
-//! this code cannot make the radio transmit.
+//! other byte source. MOX is never set and the TX drive level is kept at 0,
+//! unless a `Transmitter` is given (`--tx-port`): see `transmit.rs`.
 
 use crate::i18n::{t, tf, M};
+use crate::transmit::{FRAME, Transmitter};
 use anyhow::{Context, Result};
 use std::io::{self, Read};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub const PORT: u16 = 1024;
@@ -149,7 +151,7 @@ fn find(addr: &str) -> Result<Device> {
 
 /// Open-collector outputs for the N2ADR filter board (as in Quisk):
 /// bits 0..5 pick the low-pass filter, bit 6 switches in the 3 MHz high-pass.
-fn n2adr_oc(freq_hz: f64) -> u8 {
+pub fn n2adr_oc(freq_hz: f64) -> u8 {
     let mhz = freq_hz / 1e6;
     if mhz < 2.5 {
         0x01
@@ -181,6 +183,7 @@ pub struct Hl2Reader {
     outs: Vec<Vec<u8>>,
     pos: usize,
     pub lost: u64,
+    tx: Option<Arc<Transmitter>>,
 }
 
 impl Hl2Reader {
@@ -193,8 +196,9 @@ impl Hl2Reader {
             p[frame..frame + 3].copy_from_slice(&[0x7F, 0x7F, 0x7F]);
             let r = self.regs[self.next_reg % self.regs.len()];
             self.next_reg += 1;
-            p[frame + 3..frame + 8].copy_from_slice(&r);
-            // Audio and TX I/Q stay zero.
+            // Audio and TX I/Q stay zero unless something is sent.
+            let tx = self.tx.as_ref().and_then(|t| t.frame(&mut p[frame + 8..frame + 8 + 8 * FRAME]));
+            p[frame + 3..frame + 8].copy_from_slice(&tx.map_or(r, |t| t.patch(r)));
         }
         p
     }
@@ -233,6 +237,9 @@ impl Hl2Reader {
         for frame in [8, 520] {
             if p[frame..frame + 3] != [0x7F, 0x7F, 0x7F] {
                 continue;
+            }
+            if let Some(t) = &self.tx {
+                t.report(&p[frame + 3..frame + 8]);
             }
             let mut s = frame + 8;
             for _ in 0..spf {
@@ -334,20 +341,24 @@ impl Read for Hl2Stream {
 
 impl Drop for Hl2Reader {
     fn drop(&mut self) {
+        if let Some(t) = &self.tx {
+            t.stop(None);
+            let _ = self.send_control();
+        }
         let _ = self.command(false);
     }
 }
 
 /// Find the radio, configure receiver 1 on `freq_hz` at `rate` and start streaming.
 pub fn open(cfg: &Hl2Config, rate: f64, freq_hz: f64) -> Result<(Hl2Reader, Device)> {
-    connect(cfg, rate, &[freq_hz])
+    connect(cfg, rate, &[freq_hz], None)
 }
 
 /// As `open`, with one receiver on each of `freqs` (at most `MAX_RX`). A
 /// thread reads the radio and hands each receiver's I/Q to its stream;
 /// dropping all the streams stops the radio.
-pub fn open_multi(cfg: &Hl2Config, rate: f64, freqs: &[f64]) -> Result<(Vec<Hl2Stream>, Device)> {
-    let (mut r, dev) = connect(cfg, rate, freqs)?;
+pub fn open_multi(cfg: &Hl2Config, rate: f64, freqs: &[f64], tx: Option<Arc<Transmitter>>) -> Result<(Vec<Hl2Stream>, Device)> {
+    let (mut r, dev) = connect(cfg, rate, freqs, tx)?;
     let mut txs = Vec::new();
     let mut streams = Vec::new();
     for _ in freqs {
@@ -402,7 +413,7 @@ fn registers(cfg: &Hl2Config, rate_code: u8, freqs: &[f64]) -> Vec<[u8; 5]> {
     regs
 }
 
-fn connect(cfg: &Hl2Config, rate: f64, freqs: &[f64]) -> Result<(Hl2Reader, Device)> {
+fn connect(cfg: &Hl2Config, rate: f64, freqs: &[f64], tx: Option<Arc<Transmitter>>) -> Result<(Hl2Reader, Device)> {
     anyhow::ensure!((1..=MAX_RX).contains(&freqs.len()), "HL2: 1 to {MAX_RX} receivers");
     let rate_code = RATES
         .iter()
@@ -414,9 +425,11 @@ fn connect(cfg: &Hl2Config, rate: f64, freqs: &[f64]) -> Result<(Hl2Reader, Devi
     sock.set_read_timeout(Some(Duration::from_millis(100)))?;
     let _ = set_recv_buffer(&sock, 4 << 20);
 
+    let mut regs = registers(cfg, rate_code, freqs);
+    regs.extend(tx.iter().flat_map(|t| t.registers()));
     let mut r = Hl2Reader {
         sock,
-        regs: registers(cfg, rate_code, freqs),
+        regs,
         next_reg: 0,
         tx_seq: 0,
         rx_seq: None,
@@ -426,6 +439,7 @@ fn connect(cfg: &Hl2Config, rate: f64, freqs: &[f64]) -> Result<(Hl2Reader, Devi
         outs: vec![Vec::new(); freqs.len()],
         pos: 0,
         lost: 0,
+        tx,
     };
     for _ in 0..3 {
         r.send_control()?;
@@ -482,6 +496,7 @@ mod tests {
             outs: vec![Vec::new(); nrx],
             pos: 0,
             lost: 0,
+            tx: None,
         }
     }
 
@@ -516,6 +531,26 @@ mod tests {
         assert_eq!(r.lost, 4);
         // 4 lost packets filled with silence, then this packet.
         assert_eq!(r.outs[0].len(), (1 + 4 + 1) * 2 * spf * 8);
+    }
+
+    /// Without a transmitter, or with one that is idle or rehearses, the
+    /// packets are those of a receiver.
+    #[test]
+    fn transmits_only_when_told_to() {
+        let cfg = Hl2Config { addr: String::new(), gain: 20, n2adr: true };
+        let packets = |tx: Option<Arc<Transmitter>>| {
+            let mut r = reader(1);
+            (r.regs, r.tx) = (registers(&cfg, 0, &[7.02e6]), tx);
+            (0..50).map(|_| r.host_packet()).collect::<Vec<_>>()
+        };
+        let plain = packets(None);
+        for p in &plain {
+            assert!(p[11] & 1 == 0 && p[523] & 1 == 0 && p[16..520].iter().chain(&p[528..]).all(|b| *b == 0));
+            // Drive 0, power amplifier off.
+            assert!([8, 520].iter().all(|f| p[f + 3] != 0x12 || p[f + 4..f + 8] == [0; 4]));
+        }
+        assert!(packets(Some(Transmitter::new(0))) == plain);
+        assert!(packets(Some(Transmitter::new(15))) == plain);
     }
 
     #[test]
