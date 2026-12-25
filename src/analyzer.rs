@@ -328,7 +328,8 @@ impl Channel {
             // The classic reading must have the same word and must not
             // prefer a variant of it (YO4N on a channel that mostly reads
             // YO4NF).
-            let confirmed = self.dec.text.split(' ').any(|w| w == c.call) && !self.calls.shadowed(&c.call);
+            let alone = std::env::var_os("SKIMMER_NN_ALONE").is_some();
+            let confirmed = (alone || self.dec.text.split(' ').any(|w| w == c.call)) && !self.calls.shadowed(&c.call);
             if confirmed && !self.calls.recently_spotted(&c.call, frame, respot) {
                 self.calls.mark_spotted(&c.call, frame);
                 out.push(c);
