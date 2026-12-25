@@ -1,4 +1,5 @@
-//! IQ sample sources: HackRF (via hackrf_transfer), Hermes Lite 2 (UDP), file, stdin.
+//! IQ sample sources: HackRF (via hackrf_transfer), SDRplay RSP1A/1B and newer
+//! (via SoapySDR), Hermes Lite 2 (UDP), file, stdin.
 
 use crate::i18n::{t, tf, M};
 use anyhow::{Context, Result};
@@ -79,6 +80,10 @@ pub enum SourceKind {
     Hackrf { lna: u32, vga: u32, amp: bool },
     /// SDRplay RSP1 and clones through `miri_sdr` (libmirisdr-4). Total gain in dB, 0..=102.
     Rsp1 { gain: f32 },
+    /// SDRplay RSP1A/RSP1B and newer through the SDRplay API v3 and SoapySDR
+    /// (a small Python helper, see SDRPLAY_HELPER). `lna` is the LNA state
+    /// (0 = most gain), `ifgr` the IF gain reduction in dB (20..=59).
+    Sdrplay { lna: u8, ifgr: u8 },
     /// RTL2832U dongles through `rtl_sdr`. Gain in dB (0 = automatic), direct
     /// sampling mode 0/1/2, and the LO of an optional upconverter in Hz.
     RtlSdr { gain: f32, direct: u8, upconverter_hz: f64 },
@@ -99,7 +104,7 @@ pub struct OpenSource {
 impl SourceKind {
     /// Live hardware source (tuned by us, must never be blocked).
     pub fn is_hardware(&self) -> bool {
-        matches!(self, SourceKind::Hackrf { .. } | SourceKind::Rsp1 { .. } | SourceKind::RtlSdr { .. } | SourceKind::Audio { .. } | SourceKind::Hl2(_))
+        matches!(self, SourceKind::Hackrf { .. } | SourceKind::Rsp1 { .. } | SourceKind::Sdrplay { .. } | SourceKind::RtlSdr { .. } | SourceKind::Audio { .. } | SourceKind::Hl2(_))
     }
 }
 
@@ -168,6 +173,23 @@ pub fn open(kind: &SourceKind, rate: f64, tune_hz: f64) -> Result<OpenSource> {
             let stdout = child.stdout.take().unwrap();
             Ok(OpenSource { reader: Box::new(stdout), child: Some(child) })
         }
+        SourceKind::Sdrplay { lna, ifgr } => {
+            let mut child = Command::new("python3")
+                .args([
+                    "-c",
+                    SDRPLAY_HELPER,
+                    &format!("{}", tune_hz.round() as u64),
+                    &format!("{}", rate.round() as u64),
+                    &lna.to_string(),
+                    &ifgr.clamp(&20, &59).to_string(),
+                ])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .context("cannot start python3 for the SDRplay source (needs python3, python3-numpy, python3-soapysdr, SoapySDRPlay3 and the SDRplay API)")?;
+            let stdout = child.stdout.take().unwrap();
+            Ok(OpenSource { reader: Box::new(stdout), child: Some(child) })
+        }
         SourceKind::RtlSdr { gain, direct, upconverter_hz } => {
             let mut args = vec![
                 "-f".to_string(),
@@ -213,6 +235,77 @@ pub fn open(kind: &SourceKind, rate: f64, tune_hz: f64) -> Result<OpenSource> {
     }
 }
 
+/// Sample rates of the SDRplay API with its own decimation (2 MHz / 2^n).
+const SDRPLAY_RATES: [f64; 6] = [62_500.0, 125_000.0, 250_000.0, 500_000.0, 1_000_000.0, 2_000_000.0];
+
+/// SDRplay: tuning offset from the band centre, so that the decoded band
+/// lies beside the DC spike of the zero-IF receiver.
+pub fn sdrplay_offset(span_hz: f64) -> f64 {
+    span_hz / 2.0 + 5_000.0
+}
+
+/// SDRplay: the lowest API sample rate that holds the band shifted by
+/// `sdrplay_offset`, with 10% left for the decimation filters.
+pub fn sdrplay_rate(span_hz: f64) -> f64 {
+    let need = 2.0 * (sdrplay_offset(span_hz) + span_hz / 2.0) * 1.1;
+    SDRPLAY_RATES.into_iter().find(|&r| r >= need).unwrap_or(2_000_000.0)
+}
+
+/// Streams signed 16-bit I/Q from the first SDRplay device to stdout.
+/// Arguments: centre frequency [Hz], sample rate [Hz], LNA state, IF gain
+/// reduction [dB]. AGC is off, so the level stays comparable over time.
+pub const SDRPLAY_HELPER: &str = r#"
+import sys
+try:
+    import numpy as np
+    import SoapySDR
+    from SoapySDR import SOAPY_SDR_RX as RX, SOAPY_SDR_CS16, SOAPY_SDR_TIMEOUT, SOAPY_SDR_OVERFLOW
+except ImportError as e:
+    sys.exit("missing Python module (%s): install python3-numpy and python3-soapysdr" % e)
+freq, rate, lna, ifgr = float(sys.argv[1]), float(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
+found = SoapySDR.Device.enumerate("driver=sdrplay")
+if not found:
+    sys.exit("no device found (is the SDRplay API service running and SoapySDRPlay3 installed?)")
+dev = SoapySDR.Device(found[0])
+dev.setSampleRate(RX, 0, rate)
+got = dev.getSampleRate(RX, 0)
+if abs(got - rate) > 1:
+    sys.exit("sample rate %.0f not available (got %.0f)" % (rate, got))
+dev.setGainMode(RX, 0, False)
+for name, val in (("RFGR", lna), ("IFGR", ifgr)):
+    if name in dev.listGains(RX, 0):
+        dev.setGain(RX, 0, name, val)
+dev.setFrequency(RX, 0, freq)
+info = dict(found[0])
+sys.stderr.write("%s, %.0f Hz, LNA state %d, IF gain reduction %d dB\n" % (info.get("label", "device"), got, lna, ifgr))
+sys.stderr.flush()
+st = dev.setupStream(RX, SOAPY_SDR_CS16)
+dev.activateStream(st)
+n = 16384
+buf = np.empty(2 * n, np.int16)
+out = sys.stdout.buffer
+timeouts = 0
+try:
+    while True:
+        r = dev.readStream(st, [buf], n, timeoutUs=1000000)
+        if r.ret > 0:
+            out.write(buf[: 2 * r.ret].tobytes())
+            timeouts = 0
+        elif r.ret == SOAPY_SDR_OVERFLOW:
+            sys.stderr.write("overflow\n")
+        elif r.ret == SOAPY_SDR_TIMEOUT:
+            timeouts += 1
+            if timeouts >= 5:
+                sys.exit("no samples for 5 s")
+        else:
+            sys.exit("stream error %d" % r.ret)
+except (BrokenPipeError, KeyboardInterrupt):
+    pass
+finally:
+    dev.deactivateStream(st)
+    dev.closeStream(st)
+"#;
+
 /// Open a recording; a `.zst` file (compressed with zstd) is read through
 /// `zstd -dc`, so archived recordings play back without unpacking them.
 pub fn open_file(path: &std::path::Path) -> Result<OpenSource> {
@@ -229,4 +322,14 @@ pub fn open_file(path: &std::path::Path) -> Result<OpenSource> {
     }
     let f = std::fs::File::open(path).with_context(|| tf(M::ErrOpenFile, &[&path.display()]))?;
     Ok(OpenSource { reader: Box::new(std::io::BufReader::with_capacity(1 << 20, f)), child: None })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn sdrplay_rate_holds_the_shifted_band() {
+        assert_eq!(super::sdrplay_rate(64_000.0), 250_000.0);
+        assert_eq!(super::sdrplay_rate(150_000.0), 500_000.0);
+        assert_eq!(super::sdrplay_rate(20_000.0), 62_500.0);
+    }
 }

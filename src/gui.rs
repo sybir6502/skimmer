@@ -206,6 +206,7 @@ impl App {
                 .selected_text(match self.args.source {
                     SourceArg::Hackrf => "HackRF",
                     SourceArg::Rsp1 => "RSP1",
+                    SourceArg::Sdrplay => "SDRplay",
                     SourceArg::Rtlsdr => "RTL-SDR",
                     SourceArg::Hl2 => "Hermes Lite 2",
                     SourceArg::Audio => t(M::SrcAudio),
@@ -215,6 +216,7 @@ impl App {
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut self.args.source, SourceArg::Hackrf, "HackRF");
                     ui.selectable_value(&mut self.args.source, SourceArg::Rsp1, "RSP1");
+                    ui.selectable_value(&mut self.args.source, SourceArg::Sdrplay, "SDRplay");
                     ui.selectable_value(&mut self.args.source, SourceArg::Rtlsdr, "RTL-SDR");
                     ui.selectable_value(&mut self.args.source, SourceArg::Hl2, "Hermes Lite 2");
                     ui.selectable_value(&mut self.args.source, SourceArg::Audio, t(M::SrcAudio));

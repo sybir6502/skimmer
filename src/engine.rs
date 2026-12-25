@@ -103,7 +103,7 @@ impl Engine {
         }
         let decim = (cfg.rate / cfg.span_hz).round().max(1.0) as usize;
         let (tune_hz, input_center) = match cfg.source {
-            SourceKind::Hackrf { .. } | SourceKind::Rsp1 { .. } | SourceKind::RtlSdr { .. } => {
+            SourceKind::Hackrf { .. } | SourceKind::Rsp1 { .. } | SourceKind::Sdrplay { .. } | SourceKind::RtlSdr { .. } => {
                 let t = cfg.band_center_hz + cfg.lo_offset_hz;
                 (t, t)
             }
@@ -198,6 +198,7 @@ impl Engine {
                 let shared2 = shared.clone();
                 let tag = match cfg.source {
                     SourceKind::Rsp1 { .. } => "RSP1",
+                    SourceKind::Sdrplay { .. } => "SDRplay",
                     SourceKind::RtlSdr { .. } => "RTL-SDR",
                     SourceKind::Audio { .. } => "Audio",
                     _ => "HackRF",

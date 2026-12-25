@@ -402,6 +402,12 @@ Bayesa jest wysoka także dla szumu z samych kropek.
 `--bands` z `--record` zapisuje osobny plik na pasmo. Tak nagra się TTC
 2026-12-29 (80 i 40 m naraz, `ttc.timer` w Siedlcach, wynik w `rec/`).
 
+## SDRplay RSP1A/RSP1B (2026-12-25)
+
+`--source sdrplay` czyta nowsze odbiorniki SDRplay przez API v3 i SoapySDR
+(opis w README). Sprawdzone tylko na udawanym urządzeniu: po przyjściu RSP1B
+trzeba potwierdzić częstotliwość, wzmocnienie i brak gubionych próbek.
+
 ## Zadania na przyszłość
 
 0. **Pokrycie:** wołający na częstotliwości prowadzącego (dekodowani, ale

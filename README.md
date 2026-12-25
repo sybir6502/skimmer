@@ -124,6 +124,33 @@ gain); in the GUI choose “RSP1” as
 the source and use the gain slider. The receiver is tuned 250 kHz above the
 band centre like the HackRF (`--lo-offset`).
 
+### SDRplay RSP1A, RSP1B and newer
+
+> **Not yet tested with hardware** (a dry run with a simulated device passes).
+
+The newer SDRplay receivers need the SDRplay API v3 (a proprietary library
+with a background service; its installer asks you to accept the SDRplay
+licence) and are read through SoapySDR by a small Python helper built into
+the program:
+
+```bash
+# 1. SDRplay API v3 for Linux from sdrplay.com (installer: ./SDRplay_RSP_API-Linux-3.x.run)
+# 2. SoapySDR, its Python bindings and numpy
+sudo apt install soapysdr-tools python3-soapysdr python3-numpy
+# 3. the SoapySDRPlay3 module (build from github.com/pothosware/SoapySDRPlay3
+#    if your distribution has no package), then check:
+SoapySDRUtil --find="driver=sdrplay"
+
+target/release/skimmer --source sdrplay --freq 7028 --span 64
+target/release/skimmer --source sdrplay --freq 3550 --sdrplay-lna 2 --sdrplay-ifgr 35
+```
+
+The sample rate is chosen from the API's own rates (62.5 kHz–2 MHz) to fit
+`--span`, and the receiver is tuned `span/2 + 5 kHz` away from the band centre,
+so its DC spike stays outside the decoded range. AGC is off. Gain:
+`--sdrplay-lna` is the LNA state (0 = most gain, 0–6 on HF) and
+`--sdrplay-ifgr` the IF gain reduction in dB (20–59, more = less gain).
+
 ### RTL-SDR
 
 RTL2832U dongles are used through the `rtl_sdr` program. The kernel DVB-T

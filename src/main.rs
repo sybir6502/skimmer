@@ -86,6 +86,8 @@ pub enum DecoderArg {
 pub enum SourceArg {
     Hackrf,
     Rsp1,
+    /// SDRplay RSP1A/RSP1B and newer (SDRplay API + SoapySDR)
+    Sdrplay,
     Rtlsdr,
     Hl2,
     Audio,
@@ -131,6 +133,12 @@ pub struct RunArgs {
     /// RSP1: gain in dB (1-102)
     #[arg(long, default_value_t = 60.0)]
     pub rsp_gain: f32,
+    /// SDRplay: LNA state (0 = most gain; on HF RSP1A/1B have 0-6)
+    #[arg(long, default_value_t = 3)]
+    pub sdrplay_lna: u8,
+    /// SDRplay: IF gain reduction in dB (20-59, more = less gain)
+    #[arg(long, default_value_t = 40)]
+    pub sdrplay_ifgr: u8,
     /// RTL-SDR: gain in dB (0 = automatic)
     #[arg(long, default_value_t = 40.0)]
     pub rtl_gain: f32,
@@ -289,6 +297,7 @@ impl RunArgs {
         let source = match self.source {
             SourceArg::Hackrf => SourceKind::Hackrf { lna: self.lna, vga: self.vga, amp: self.amp },
             SourceArg::Rsp1 => SourceKind::Rsp1 { gain: self.rsp_gain },
+            SourceArg::Sdrplay => SourceKind::Sdrplay { lna: self.sdrplay_lna, ifgr: self.sdrplay_ifgr },
             SourceArg::Rtlsdr => SourceKind::RtlSdr {
                 gain: self.rtl_gain,
                 direct: self.rtl_direct,
@@ -333,7 +342,7 @@ impl RunArgs {
             source,
             format: match self.source {
                 SourceArg::Hackrf => SampleFormat::S8,
-                SourceArg::Rsp1 => SampleFormat::Cs16,
+                SourceArg::Rsp1 | SourceArg::Sdrplay => SampleFormat::Cs16,
                 SourceArg::Rtlsdr => SampleFormat::U8,
                 SourceArg::Hl2 => SampleFormat::Cf32,
                 SourceArg::Audio => SampleFormat::S16mono,
@@ -341,6 +350,7 @@ impl RunArgs {
             },
             rate: match self.source {
                 SourceArg::Hl2 => hl2::pick_rate(self.rate, self.span * 1e3),
+                SourceArg::Sdrplay => source::sdrplay_rate(self.span * 1e3),
                 _ => meta.as_ref().map(|m| m.rate).unwrap_or(self.rate),
             },
             band_center_hz: self.freq * 1e3,
@@ -350,7 +360,10 @@ impl RunArgs {
                 (None, Some(m)) => m.center_hz,
                 (None, None) => self.freq * 1e3,
             },
-            lo_offset_hz: self.lo_offset * 1e3,
+            lo_offset_hz: match self.source {
+                SourceArg::Sdrplay => source::sdrplay_offset(self.span * 1e3),
+                _ => self.lo_offset * 1e3,
+            },
             neural: load_model(self.model.as_deref())?,
             record: self.record.clone(),
             record_split: self.record_split,
