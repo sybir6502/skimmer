@@ -84,7 +84,8 @@ i `~/skimmer/latarnie-analiza.sh`, a wyniki są w `~/skimmer/latarnie/<data_godz
    polskiego~~: zrobione, wyniki w „Stan”, pliki w `latarnie/2026-12-24_0815/`.
 2. Poprawić przerwy w `beacons.py`, gdy będzie więcej mocnych odbiorów.
 3. Nagranie na nowej antenie o tej samej godzinie: pierwsze zrobione 2026-12-25.
-   Powtarzać przez kilka dni, bo propagacja zmienia się z dnia na dzień.
+   Kolejne 26–29.12 o 9:15 (`latarnie.timer`), bo propagacja zmienia się
+   z dnia na dzień.
    Podnieść próg wykrycia, gdy kontrola daje dużo fałszywych alarmów.
 4. Usunąć `latarnie.timer` i zacząć krok 2 planu.
 
