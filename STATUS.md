@@ -399,6 +399,11 @@ to jego początek, już nierozwijana. Do poprawy po stronie skimmera: ostatnie
 słowo nadania przychodzi z medianą 1,5 s po jego końcu, a pewność z dekodera
 Bayesa jest wysoka także dla szumu z samych kropek.
 
+Poprawka tego samego dnia: koniec słowa rozpoznaje się po tym, że Bayes nic nie
+dopisał przez 16 kropek. Wcześniej ciszę mierzył klasyczny dekoder, który słabszych
+stacji nie słyszy, i słowa były rozcinane. Na 2 × 4 min zawodów: dobrych odczytów
+wymiany 119 zamiast 110, stacji 111 zamiast 98, opóźnienie bez zmian.
+
 `--bands` z `--record` zapisuje osobny plik na pasmo. Tak nagra się TTC
 2026-12-29 (80 i 40 m naraz, `ttc.timer` w Siedlcach, wynik w `rec/`).
 

@@ -6,7 +6,7 @@
 //!
 //! `t`: when the word was handed out (unix time). `ch`: decoder channel, new
 //! after a longer silence. `conf`: confidence of its least certain
-//! character, 1 if the decoder has none. `late`: silence since the end of
+//! character, 1 if the decoder has none. `late`: seconds since the decoder wrote the end of
 //! the word, missing if the next one had begun. A line with `t` alone comes
 //! at least once a second, so that a silent band is not taken for a broken
 //! connection.
@@ -23,8 +23,11 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// A word still growing is handed out after this much silence [s].
-const WORD_QUIET: f32 = 0.8;
+/// A word is handed out when nothing was added to it for this many dots. The
+/// text itself is watched: `quiet_s` of a channel comes from the classic
+/// decoder, which hears nothing of the weaker stations that Bayes reads, and
+/// words of those were cut apart.
+const WORD_QUIET: f64 = 16.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Word {
@@ -46,6 +49,9 @@ pub struct Word {
 struct Seen {
     /// Text handed out so far (its last part).
     tail: String,
+    /// Length of the text and when it last grew.
+    len: usize,
+    grew: f64,
 }
 
 /// Enough of the text to find the place again after the decoder has cut off
@@ -63,6 +69,9 @@ impl WordStream {
         let mut out = Vec::new();
         for v in views {
             let s = self.seen.entry(v.id).or_default();
+            if v.text.len() != s.len {
+                (s.len, s.grew) = (v.text.len(), t);
+            }
             let start = match v.text.rfind(&s.tail) {
                 _ if s.tail.is_empty() => 0,
                 Some(i) => i + s.tail.len(),
@@ -74,14 +83,14 @@ impl WordStream {
                 }
             };
             let new = &v.text[start..];
-            let end = if v.quiet_s >= WORD_QUIET { new.len() } else { new.rfind(' ').map_or(0, |i| i + 1) };
+            let end = if t - s.grew >= WORD_QUIET * 1.2 / v.wpm.clamp(12.0, 60.0) as f64 { new.len() } else { new.rfind(' ').map_or(0, |i| i + 1) };
             if end == 0 {
                 continue;
             }
             for w in new[..end].split_whitespace() {
                 let i = w.as_ptr() as usize - v.text.as_ptr() as usize;
                 let conf = v.conf.get(i..i + w.len()).map_or(1.0, |c| c.iter().copied().fold(1.0, f32::min));
-                out.push(Word { t, channel: v.id, freq_hz: v.freq_hz, snr_db: v.snr_db, wpm: v.wpm, conf, late_s: v.text[i + w.len()..].trim().is_empty().then_some(v.quiet_s), text: w.to_string() });
+                out.push(Word { t, channel: v.id, freq_hz: v.freq_hz, snr_db: v.snr_db, wpm: v.wpm, conf, late_s: v.text[i + w.len()..].trim().is_empty().then_some((t - s.grew) as f32), text: w.to_string() });
             }
             s.tail = tail_of(&v.text[..start + end]);
         }
@@ -213,9 +222,20 @@ mod tests {
         let mut s = WordStream::default();
         assert_eq!(texts(&s.update(0.0, &[view(1, "CQ TES", 0.0)])), ["CQ"]);
         assert!(s.update(0.2, &[view(1, "CQ TEST", 0.1)]).is_empty());
-        assert_eq!(texts(&s.update(1.5, &[view(1, "CQ TEST", 1.0)])), ["TEST"]);
+        let w = s.update(1.2, &[view(1, "CQ TEST", 1.0)]);
+        assert_eq!((texts(&w), w[0].late_s), (vec!["TEST"], Some(1.0)));
         assert!(s.update(2.0, &[view(1, "CQ TEST ", 1.5)]).is_empty());
         assert_eq!(texts(&s.update(3.0, &[view(1, "CQ TEST 9A1A 9A1A ", 0.0)])), ["9A1A", "9A1A"]);
+    }
+
+    #[test]
+    fn a_weak_station_keeps_its_words_whole() {
+        // The classic decoder has heard nothing for a minute, Bayes reads on.
+        let mut s = WordStream::default();
+        for (i, text) in ["9", "9A", "9A1", "9A1A"].iter().enumerate() {
+            assert!(s.update(0.4 * i as f64, &[view(1, text, 60.0)]).is_empty());
+        }
+        assert_eq!(texts(&s.update(2.0, &[view(1, "9A1A", 60.0)])), ["9A1A"]);
     }
 
     #[test]
@@ -255,7 +275,7 @@ mod tests {
                 got.push(l[l.find("\"ch\"").unwrap()..].to_string());
             }
         }
-        assert_eq!(got[0], "\"ch\":6,\"hz\":7000000,\"snr\":20,\"wpm\":30,\"conf\":1.00,\"late\":1.00,\"word\":\"TEST\"}\n");
+        assert_eq!(got[0], "\"ch\":6,\"hz\":7000000,\"snr\":20,\"wpm\":30,\"conf\":1.00,\"late\":0.00,\"word\":\"TEST\"}\n");
         assert!(got[1].starts_with("\"ch\":7,"));
     }
 }
