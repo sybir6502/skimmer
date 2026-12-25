@@ -502,6 +502,14 @@ wspólnie sprawdzamy cały tor antenowy i stroimy, co trzeba. Do tego czasu nie 
   paśmie; (5) ile traci odbiór na innych pasmach, gdy nadajemy, i czy skimmer nie spotuje
   własnych nadań.
 
+## Etykiety z RBN dla `dataset-real` (2026-12-25)
+
+`--rbn LOG` (z `tools/rbn_log.py`, nagrany w tym samym czasie): znaki podane
+przez co najmniej 2 odbiorniki RBN, do 0,3 kHz i 300 s od nadania, poprawiają
+błędne odczyty (do dwóch znaków różnicy), a nadania z nimi są brane przy każdej
+pewności. `SKIMMER_NN_ALONE=1` podaje znaki z sieci bez potwierdzenia
+w tekście z dekodera: tylko do prób.
+
 ## Zadania na przyszłość
 
 0. **Pokrycie:** wołający na częstotliwości prowadzącego (dekodowani, ale
