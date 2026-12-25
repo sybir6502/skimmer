@@ -32,7 +32,7 @@ otwarć pasm i uczciwe porównanie anten.
 Na komputerze przy HL2 skrypty nazywają się `~/skimmer/latarnie.sh`
 i `~/skimmer/latarnie-analiza.sh`, a wyniki są w `~/skimmer/latarnie/<data_godzina UTC>/`.
 
-## Stan (2026-12-24)
+## Stan (2026-12-25)
 
 * Sztuczne latarnie dodane do prawdziwego szumu z 12 m: od -16 dB (w 500 Hz)
   wykryte wszystkie, przy -18 dB 4 z 6, od -20 dB żadna.
@@ -54,6 +54,24 @@ i `~/skimmer/latarnie-analiza.sh`, a wyniki są w `~/skimmer/latarnie/<data_godz
 
   Początek zgadza się z zegarem do 0,02 s, a odchyłka 4X6TU rośnie
   z częstotliwością. Kontrola: 1 fałszywy alarm na 2768 prób.
+* **Drugie nagranie: 2026-12-25, ta sama godzina, antena FD4** (odwrócone V):
+
+  | kHz | Latarnia | Odebrana | SNR (100 W, 500 Hz) | dzień wcześniej, stara antena |
+  |---|---|---|---|---|
+  | 14100 | 4X6TU | 2/2 | +5 dB | -11 dB |
+  | 14100 | CS3B | 2/2 | -1 dB | -8 dB |
+  | 14100 | 4S7B | 2/2 | -16 dB | brak |
+  | 14100 | RR9O | 1/2 | -23 dB | brak |
+  | 18110 | 4X6TU | 2/2 | +6 dB | -3 dB |
+  | 18110 | 4S7B | 1/2 | -12 dB | brak |
+  | 21150 | 4X6TU | 2/2 | +14 dB | +7 dB |
+  | 21150 | 4S7B | 2/2 | -11 dB | brak |
+
+  To dwa różne dni, więc różnicy nie można przypisać samej antenie.
+* **Pasmo 24930 z 2026-12-25 jest niewiarygodne:** „wykryte” zostały też latarnie
+  zgłoszone jako wyłączone, wszystkie ledwo nad progiem (32–52), a kontrola dała
+  12 fałszywych alarmów na 416 prób (dzień wcześniej 0 na 576). Tak samo
+  wątpliwe są 4U1UN i JA2IGY na 18110. Pewne są wyniki od ok. 70 w górę.
 * Przerwy wyszły różne: znak–kreska 0,15–0,55 s, między kreskami 0,05–0,45 s
   (7 odbiorów), więc w `beacons.py` zostają założone. Do kalibracji trzeba
   więcej mocnych odbiorów (jak 4X6TU na 21150).
@@ -65,8 +83,9 @@ i `~/skimmer/latarnie-analiza.sh`, a wyniki są w `~/skimmer/latarnie/<data_godz
 1. ~~Jednorazowe nagranie na starej antenie, 2026-12-24 o 9:15 czasu
    polskiego~~: zrobione, wyniki w „Stan”, pliki w `latarnie/2026-12-24_0815/`.
 2. Poprawić przerwy w `beacons.py`, gdy będzie więcej mocnych odbiorów.
-3. Powtórzyć nagranie na nowej antenie o tej samej godzinie, najlepiej przez
-   kilka dni, bo propagacja zmienia się z dnia na dzień.
+3. Nagranie na nowej antenie o tej samej godzinie: pierwsze zrobione 2026-12-25.
+   Powtarzać przez kilka dni, bo propagacja zmienia się z dnia na dzień.
+   Podnieść próg wykrycia, gdy kontrola daje dużo fałszywych alarmów.
 4. Usunąć `latarnie.timer` i zacząć krok 2 planu.
 
 ## Pułapki
