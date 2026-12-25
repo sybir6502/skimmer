@@ -138,6 +138,8 @@ pub struct Candidate {
 }
 
 const CONTEXT_BEFORE: &[&str] = &["CQ", "DE", "TEST", "QRZ", "QRZ?"];
+/// DE with an element lost or added; taken as DE right after CQ only.
+const GARBLED_DE: &[&str] = &["D", "DI", "TE", "NE"];
 const CONTEXT_AFTER: &[&str] = &["TEST", "CQ", "K", "UP"];
 /// Short words that follow a callsign in normal CW traffic and must not be
 /// glued onto it ("SP5A K" is not SP5AK).
@@ -246,11 +248,10 @@ impl CallTracker {
             }
         }
         if let Some(call) = as_callsign(&w) {
-            let ctx = self
-                .words
-                .last()
-                .map(|p| CONTEXT_BEFORE.contains(&p.as_str()))
-                .unwrap_or(false);
+            let prev = |n: usize| self.words.iter().rev().nth(n).map(String::as_str);
+            let ctx = prev(0).is_some_and(|p| {
+                CONTEXT_BEFORE.contains(&p) || (GARBLED_DE.contains(&p) && prev(1) == Some("CQ"))
+            });
             // Two uncertain readings that agree are as good as a certain one,
             // next to CQ or DE: clicks read as dots repeat too (5H5H).
             let mut ctx = ctx;
@@ -273,6 +274,9 @@ impl CallTracker {
                     Some("CQ" | "QRZ" | "QRZ?") => true,
                     Some("TEST") => !after_call(),
                     Some("DE") => self.words.iter().rev().take(4).any(|p| p == "CQ" || p == "TEST"),
+                    Some(d) if GARBLED_DE.contains(&d) => {
+                        self.words.iter().rev().skip_while(|p| **p == call).nth(1).is_some_and(|p| p == "CQ")
+                    }
                     _ => false,
                 };
                 if cq_here {
@@ -473,6 +477,16 @@ fn split_run(w: &str) -> Option<Vec<String>> {
     if let Some(v) = run_words(w) {
         return (v.len() > 1).then_some(v);
     }
+    // "CQCQCQD", "CTCCQCQD": the DE before a call, cut short, after at least
+    // two CQ and perhaps a misread start.
+    if let Some((cqs, d)) = GARBLED_DE.iter().find_map(|d| Some((w.strip_suffix(d)?, d))) {
+        let head = cqs.trim_end_matches("CQ");
+        let n = (cqs.len() - head.len()) / 2;
+        if n >= 2 && head.len() <= 6 {
+            let head = (!head.is_empty()).then(|| head.to_string());
+            return Some(head.into_iter().chain(vec!["CQ".to_string(); n]).chain([d.to_string()]).collect());
+        }
+    }
     // The repeated callsign that covers most of the run: SQ5TK rather than
     // its part Q5TK or the shifted Q5TKS.
     let known = |s: &str| s.is_empty() || run_words(s).is_some();
@@ -490,7 +504,10 @@ fn split_run(w: &str) -> Option<Vec<String>> {
             }
             let last = w.rfind(call).unwrap_or(i) + len;
             let rank = (n * len, known(&w[..i]) && known(&w[last..]));
-            if best.is_none_or(|b| rank > b.0) {
+            // One copy misread (SQ5TKSQ5TKEEQ5TK) leaves its part Q5TK more
+            // often than the call itself: the one in the database wins.
+            let whole = |c: &str, part: &str| c.len() > part.len() && c.contains(part) && scp_known(c) == Some(true) && scp_known(part) == Some(false);
+            if best.is_none_or(|b| whole(call, b.1) || (rank > b.0 && !whole(b.1, call))) {
                 best = Some((rank, call));
             }
         }
@@ -562,6 +579,22 @@ pub fn split_glued(w: &str) -> Vec<String> {
         }
     }
     vec![w.to_string()]
+}
+
+/// The last `n` characters of `text` for the screen, with the words of calls
+/// sent without word spaces set apart.
+pub fn readable_tail(text: &str, n: usize) -> String {
+    let last = |s: &str| s.chars().skip(s.chars().count().saturating_sub(n)).collect::<String>();
+    // A run cut in the middle would be split differently.
+    let mut from = text.len();
+    for (i, _) in text.char_indices().rev().take(n + MAX_WORD) {
+        from = i;
+    }
+    let words: Vec<String> = text[from..]
+        .split(' ')
+        .flat_map(|w| if w.len() < 6 { vec![w.to_string()] } else { split_glued(w) })
+        .collect();
+    last(&words.join(" "))
 }
 
 /// True if one call is contained in the other (a glued-on or cut-off part).
@@ -747,6 +780,32 @@ mod tests {
         let mut conf = vec![1.0; 28];
         conf[1] = 0.1;
         assert_eq!(t.feed_conf("CQCQCQDESQ5TKSQ5TKSQ5TKPSEK ", Some(&conf), 0, 1000).len(), 1);
+    }
+
+    #[test]
+    fn cut_short_de() {
+        // 2 m field test, 2026-12-25: the E of DE and one S were lost.
+        assert_eq!(split_glued("CQCQCQD"), ["CQ", "CQ", "CQ", "D"]);
+        assert_eq!(split_glued("CTCCQCQD"), ["CTC", "CQ", "CQ", "D"]);
+        assert_eq!(split_glued("CQD"), ["CQD"]);
+        assert_eq!(split_glued("CQTESTD"), ["CQTESTD"]);
+        let calls = |text: &str| {
+            let c = CallTracker::default().feed(text, 0, 1000);
+            c.into_iter().map(|c| (c.call, c.cq)).collect::<Vec<_>>()
+        };
+        assert_eq!(calls("CQCQCQD SQ5TKSQ5TK EEQ5TKPSE K "), [("SQ5TK".to_string(), true)]);
+        assert_eq!(calls("CQ CQ DI SQ5TK SQ5TK K "), [("SQ5TK".to_string(), true)]);
+        // Without CQ before it, D says nothing; one reading is not enough.
+        assert!(calls("EE D SQ5TK SQ5TK EE ").is_empty());
+        assert!(calls("CQCQCQD SQ5TK EE ").is_empty());
+    }
+
+    #[test]
+    fn text_for_the_screen() {
+        assert_eq!(readable_tail("E CQCQDESQ5TKSQ5TKPSE K ", 60), "E CQ CQ DE SQ5TK SQ5TK PSE K ");
+        assert_eq!(readable_tail("CQCQDESQ5TKSQ5TKPSE K", 11), "SQ5TK PSE K");
+        assert_eq!(readable_tail("TESTING  THIS", 40), "TESTING  THIS");
+        assert_eq!(readable_tail("", 40), "");
     }
 
     #[test]

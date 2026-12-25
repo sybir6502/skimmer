@@ -136,11 +136,7 @@ fn state_json(web: &Web, since: u64) -> String {
             if k > 0 {
                 o.push(',');
             }
-            let text: String = {
-                let t = c.text.trim_end();
-                let n = t.chars().count();
-                t.chars().skip(n.saturating_sub(48)).collect()
-            };
+            let text = crate::spots::readable_tail(c.text.trim_end(), 48);
             let _ = write!(o, "{{\"f\":{:.2},\"wpm\":{:.0},\"snr\":{:.0},\"quiet\":{:.0},\"call\":", c.freq_hz / 1e3, c.wpm, c.snr_db, c.quiet_s);
             esc(&mut o, c.call.as_deref().unwrap_or(""));
             o.push_str(",\"text\":");

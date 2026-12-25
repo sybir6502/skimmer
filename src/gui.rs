@@ -545,11 +545,7 @@ impl App {
         let list_h = ui.available_height() - if sel_text.is_some() { 120.0 } else { 0.0 };
         egui::ScrollArea::vertical().max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
             for c in sh.channels.iter().rev() {
-                let tail: String = {
-                    let t = c.text.trim_end();
-                    let n = t.chars().count();
-                    t.chars().skip(n.saturating_sub(text_chars)).collect()
-                };
+                let tail = crate::spots::readable_tail(c.text.trim_end(), text_chars);
                 let fresh = c.quiet_s < 3.0;
                 let color = if fresh { Color32::WHITE } else { Color32::GRAY };
                 let call = c.call.clone().unwrap_or_default();

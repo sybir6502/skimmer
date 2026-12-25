@@ -396,7 +396,7 @@ Malina z HackRF w Siedlcach, FT-817 w terenie, wołania ok. 23 WPM, czas UTC.
 
 | Odległość | Moc | Godzina | kHz | SNR |
 |---|---|---|---|---|
-| ok. 1000 m | najniższa | 15:37:09 | 144100 | 59 dB |
+| ok. 1000 m | najniższa | 15:37:38 | 144100 | 59 dB |
 | ok. 1000 m | średnia | 15:38:52 | 144100 | 61 dB |
 | ok. 1500 m, drzewa | najniższa | 15:42:43 | 144115 | 61 dB |
 | ok. 1500 m, drzewa | najniższa | 15:44:20 | 144115 | 60 dB |
@@ -404,10 +404,23 @@ Malina z HackRF w Siedlcach, FT-817 w terenie, wołania ok. 23 WPM, czas UTC.
 
 Znak odczytany w każdym wołaniu, spoty na właściwych częstotliwościach
 (15:39 i 15:40). Zapas do granicy dekodera to ok. 50 dB, więc test nic nie mówi
-o czułości: trzeba 5–10 km albo tłumika. Do poprawy: słowa sklejają się
-(`CQCQCQDESQ5TKSQ5TK`), a wołanie z 15:37 nie dało spota mimo dobrze
-odczytanego znaku (przyczyna niesprawdzona). Przy ok. 60 dB tekst sygnału
+o czułości: trzeba 5–10 km albo tłumika. Przy ok. 60 dB tekst sygnału
 pojawia się też w kanałach 9–39 kHz dalej (bez spotów).
+
+Tekst był sklejony (`CQCQCQDESQ5TK`), bo przerwy między słowami (3,9–5,0 kropki)
+są takie jak między literami (2,9–5,6; przed `PSE` tylko 2,1–2,3): z czasów nie da się
+ich odróżnić. Wołanie z 15:37 nie dało spota, bo dekoder zgubił `E` z `DE`
+(`CTCCQCQD SQ5TKSQ5TK EEQ5T…`): ciąg się nie dzielił, znak nie miał kontekstu,
+a dwa odczyty to wtedy za mało. Poprawki w `spots.rs`:
+* ciąg z co najmniej dwoma CQ i przekręconym DE na końcu (`D`, `DI`, `TE`, `NE`)
+  jest dzielony i liczy się jako kontekst CQ (`GARBLED_DE`);
+* gdy jedna kopia znaku jest przekręcona, wygrywa znak z bazy (SQ5TK, nie
+  częstsza część Q5TK);
+* na ekranie, w logu i na stronie WWW tekst jest rozklejony (`readable_tail`);
+  strumień `--words-port` bez zmian.
+
+Stara i nowa wersja na nagraniach (Bayes): 40 m wieczór 8 → 8, ranek 7 → 7, zawody
+209 → 209 spotów, te same; test w terenie: spot już z 15:37 zamiast 15:39.
 
 ## Słowa dla innych programów (2026-12-25)
 

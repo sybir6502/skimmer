@@ -1049,7 +1049,7 @@ fn decode(r: RunArgs) -> Result<()> {
                 eprintln!("TRX: {}", sh.rig);
             }
             for c in &sh.channels {
-                let t: String = c.text.chars().rev().take(60).collect::<Vec<_>>().into_iter().rev().collect();
+                let t = spots::readable_tail(&c.text, 60);
                 eprintln!("{:9.2} {:3.0}wpm {:3.0}dB  {}", c.freq_hz / 1e3, c.wpm, c.snr_db, t);
             }
         }
@@ -1059,7 +1059,7 @@ fn decode(r: RunArgs) -> Result<()> {
     let sh = shared.lock().unwrap();
     println!("\n{}", tf(M::ChannelsHeader, &[&sh.channels.len()]));
     for c in &sh.channels {
-        let t: String = c.text.chars().rev().take(90).collect::<Vec<_>>().into_iter().rev().collect();
+        let t = spots::readable_tail(&c.text, 90);
         println!("{:9.2} kHz {:3.0} WPM {:3.0} dB | {}", c.freq_hz / 1e3, c.wpm, c.snr_db, t.trim());
     }
     Ok(())
