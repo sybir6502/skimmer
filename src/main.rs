@@ -513,6 +513,9 @@ struct DatasetRealArgs {
     /// Callsign database (MASTER.SCP): every callsign of a label must be in it
     #[arg(long)]
     scp: PathBuf,
+    /// RBN log recorded at the same time (tools/rbn_log.py): calls it confirmed correct misreads, and transmissions with them are kept at any confidence
+    #[arg(long)]
+    rbn: Option<PathBuf>,
 }
 
 fn threads(n: usize) -> usize {
@@ -818,7 +821,8 @@ fn run(cli: Cli) -> Result<()> {
         Some(Cmd::DatasetReal(d)) => {
             let n = anyhow::Context::with_context(spots::load_scp(&d.scp), || d.scp.display().to_string())?;
             eprintln!("MASTER.SCP: {n} calls");
-            let cfg = dataset_real::RealCfg { span_hz: d.span * 1e3, min_conf: d.min_conf, min_snr: d.min_snr };
+            let rbn = d.rbn.as_deref().map(dataset_real::Rbn::load).transpose()?;
+            let cfg = dataset_real::RealCfg { span_hz: d.span * 1e3, min_conf: d.min_conf, min_snr: d.min_snr, rbn };
             dataset_real::run(&d.file, &d.out, &cfg)
         }
         Some(Cmd::Words(w)) => {

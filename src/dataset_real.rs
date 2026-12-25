@@ -20,6 +20,95 @@ pub struct RealCfg {
     /// Lowest confidence of any character of a kept transmission.
     pub min_conf: f32,
     pub min_snr: f32,
+    /// RBN spots (`tools/rbn_log.py`) recorded at the same time: calls
+    /// they confirm correct the decoder's misreads.
+    pub rbn: Option<Rbn>,
+}
+
+/// Calls confirmed by at least two RBN skimmers, with every spot of them.
+pub struct Rbn {
+    spots: Vec<(String, f64, f64)>, // call, unix time, kHz
+}
+
+/// How near (kHz, s) an RBN spot must be to a transmission to label it.
+const RBN_KHZ: f64 = 0.3;
+const RBN_SECS: f64 = 300.0;
+
+impl Rbn {
+    pub fn load(path: &Path) -> Result<Rbn> {
+        let text = std::fs::read(path).with_context(|| path.display().to_string())?;
+        let text = String::from_utf8_lossy(&text);
+        let re = regex::Regex::new(r"^([\d.]+)\tDX de (\S+?):?\s+([\d.]+)\s+(\S+)\s+CW\s").unwrap();
+        let mut all = Vec::new();
+        let mut spotters: std::collections::HashMap<String, std::collections::HashSet<String>> = Default::default();
+        for line in text.lines() {
+            if let Some(m) = re.captures(line) {
+                let (t, sp, f, call) = (m[1].parse::<f64>()?, m[2].to_string(), m[3].parse::<f64>()?, m[4].to_string());
+                spotters.entry(call.clone()).or_default().insert(sp);
+                all.push((call, t, f));
+            }
+        }
+        let spots: Vec<_> = all.into_iter().filter(|(c, _, _)| spotters[c].len() >= 2).collect();
+        Ok(Rbn { spots })
+    }
+
+    /// Confirmed calls spotted near `khz` around unix time `t`.
+    fn near(&self, t: f64, khz: f64) -> Vec<&str> {
+        let mut v: Vec<&str> = self
+            .spots
+            .iter()
+            .filter(|(_, ts, f)| (ts - t).abs() <= RBN_SECS && (f - khz).abs() <= RBN_KHZ)
+            .map(|(c, _, _)| c.as_str())
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+}
+
+/// Edit distance (insertions, deletions, substitutions).
+fn edit_distance(a: &str, b: &str) -> usize {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        let mut prev = row[0];
+        row[0] = i;
+        for j in 1..=b.len() {
+            let cur = row[j];
+            row[j] = (row[j] + 1).min(row[j - 1] + 1).min(prev + (a[i - 1] != b[j - 1]) as usize);
+            prev = cur;
+        }
+    }
+    row[b.len()]
+}
+
+/// The text with every word that is a near miss of one of `calls` (at most
+/// two characters off, three or more long) replaced by that call, and
+/// whether any of `calls` is in the result and whether a word was changed.
+fn correct(text: &str, calls: &[&str]) -> (String, bool, bool) {
+    let (mut found, mut changed) = (false, false);
+    let words: Vec<String> = text
+        .split(' ')
+        .map(|w| {
+            if calls.contains(&w) {
+                found = true;
+                return w.to_string();
+            }
+            let best = calls
+                .iter()
+                .filter(|c| w.len() >= 3 && w.chars().any(|ch| ch.is_ascii_digit()) && edit_distance(w, c) <= 2.min(c.len() / 3))
+                .min_by_key(|c| edit_distance(w, c));
+            match best {
+                Some(c) => {
+                    found = true;
+                    changed = true;
+                    c.to_string()
+                }
+                None => w.to_string(),
+            }
+        })
+        .collect();
+    (words.join(" "), found, changed)
 }
 
 /// Characters the network can output (train_cw.py `VOCAB`).
@@ -63,6 +152,17 @@ fn keep(h: &Harvested, cfg: &RealCfg, known: &dyn Fn(&str) -> bool) -> bool {
     words.iter().any(|w| is_known_call(w, known)) && words.iter().all(|w| WORDS.contains(w) || is_number(w) || is_known_call(w, known))
 }
 
+/// With RBN: a transmission that holds (after correction) a call RBN
+/// confirmed there and then is kept whatever the decoder's confidence, if
+/// every other word is sensible: the hard cases the network should learn.
+fn keep_rbn(text: &str, h: &Harvested, cfg: &RealCfg, calls: &[&str], known: &dyn Fn(&str) -> bool) -> bool {
+    if h.snr_db < cfg.min_snr || !in_vocab(text) {
+        return false;
+    }
+    let ok = |w: &str| calls.contains(&w) || WORDS.contains(&w) || is_number(w) || is_known_call(w, known);
+    text.split(' ').all(ok)
+}
+
 struct Out {
     fw: BufWriter<File>,
     kw: BufWriter<File>,
@@ -70,19 +170,39 @@ struct Out {
     frames: usize,
     kept: usize,
     seen: usize,
+    /// Kept only thanks to RBN: a call it confirmed, as read / corrected.
+    by_rbn: usize,
+    corrected: usize,
     /// `SKIMMER_HV_LOG=path`: every transmission with its verdict, for tuning the filter.
     rejected: Option<BufWriter<File>>,
 }
 
 impl Out {
     fn write(&mut self, an: &Analyzer, start_unix: f64, list: Vec<Harvested>, cfg: &RealCfg) -> Result<()> {
-        for h in list {
+        for mut h in list {
             self.seen += 1;
-            if let Some(w) = self.rejected.as_mut() {
-                let _ = writeln!(w, "{}\t{:.3}\t{:.1}\t{:.1}\t{:.2}\t{}", keep(&h, cfg, &in_scp) as u8, h.min_conf, h.snr_db, h.wpm, an.bin_freq(h.bin as f64) / 1e3, h.text);
+            let khz = an.bin_freq(h.bin as f64) / 1e3;
+            let unix = start_unix + h.frame as f64 / an.fr as f64;
+            // 0: dropped, 1: kept as read, 2: kept with a call RBN confirmed, 3: and corrected by it
+            let mut verdict = keep(&h, cfg, &in_scp) as u8;
+            if let Some(rbn) = &cfg.rbn {
+                let calls = rbn.near(unix, khz);
+                let (text, found, changed) = correct(&h.text, &calls);
+                if found && keep_rbn(&text, &h, cfg, &calls, &in_scp) {
+                    verdict = if changed { 3 } else { verdict.max(2) };
+                    h.text = text;
+                }
             }
-            if !keep(&h, cfg, &in_scp) {
+            if let Some(w) = self.rejected.as_mut() {
+                let _ = writeln!(w, "{verdict}\t{:.3}\t{:.1}\t{:.1}\t{:.2}\t{}", h.min_conf, h.snr_db, h.wpm, khz, h.text);
+            }
+            if verdict == 0 {
                 continue;
+            }
+            match verdict {
+                2 => self.by_rbn += 1,
+                3 => self.corrected += 1,
+                _ => {}
             }
             for v in &h.features {
                 for z in v {
@@ -94,7 +214,7 @@ impl Out {
             self.kw.write_all(&vec![255u8; n])?;
             writeln!(
                 self.iw,
-                "{{\"id\": {}, \"frame\": {}, \"frames\": {}, \"text\": {}, \"fr\": {:.4}, \"snr_db\": {:.1}, \"wpm\": {:.1}, \"conf\": {:.3}, \"freq_khz\": {:.2}, \"unix\": {:.1}, \"real\": true}}",
+                "{{\"id\": {}, \"frame\": {}, \"frames\": {}, \"text\": {}, \"fr\": {:.4}, \"snr_db\": {:.1}, \"wpm\": {:.1}, \"conf\": {:.3}, \"freq_khz\": {:.2}, \"unix\": {:.1}, \"real\": true, \"label\": {}}}",
                 self.kept,
                 self.frames,
                 n,
@@ -103,8 +223,9 @@ impl Out {
                 h.snr_db,
                 h.wpm,
                 h.min_conf,
-                an.bin_freq(h.bin as f64) / 1e3,
-                start_unix + h.frame as f64 / an.fr as f64
+                khz,
+                unix,
+                ["\"none\"", "\"bayes\"", "\"rbn\"", "\"rbn_corrected\""][verdict as usize]
             )?;
             self.frames += n;
             self.kept += 1;
@@ -124,6 +245,8 @@ pub fn run(file: &Path, out: &Path, cfg: &RealCfg) -> Result<()> {
         frames: 0,
         kept: 0,
         seen: 0,
+        by_rbn: 0,
+        corrected: 0,
         rejected: std::env::var_os("SKIMMER_HV_LOG").and_then(|p| File::create(p).ok()).map(BufWriter::new),
     };
     anyhow::ensure!(crate::spots::scp_known("X").is_some(), "dataset-real needs --scp MASTER.SCP (labels are checked against it)");
@@ -177,6 +300,9 @@ pub fn run(file: &Path, out: &Path, cfg: &RealCfg) -> Result<()> {
         "{\"features\": \"float16 LE, 6 per frame: re/im of bins b-1, b, b+1 over noise amplitude, capped at 18 dB\", \"keys\": \"u8 per frame, 255 = unknown (real recording)\", \"index\": \"index.jsonl, one line per transmission, text read by the Bayesian decoder\"}\n",
     )?;
     eprintln!("done: {} transmissions, {} kept ({} frames)", o.seen, o.kept, o.frames);
+    if cfg.rbn.is_some() {
+        eprintln!("of them thanks to RBN: {} with a confirmed call, {} corrected", o.by_rbn, o.corrected);
+    }
     Ok(())
 }
 
@@ -188,7 +314,7 @@ mod tests {
     fn keeps_only_confident_words() {
         let known = |c: &str| ["SP5XYZ", "UP0L"].contains(&c);
         let keep = |h: &Harvested, cfg: &RealCfg| keep(h, cfg, &known);
-        let cfg = RealCfg { span_hz: 60e3, min_conf: 0.9, min_snr: 6.0 };
+        let cfg = RealCfg { span_hz: 60e3, min_conf: 0.9, min_snr: 6.0, rbn: None };
         let h = |text: &str, c: f32, snr: f32| Harvested {
             features: Vec::new(),
             text: text.into(),
@@ -207,5 +333,16 @@ mod tests {
         assert!(keep(&h("TEST UP0L", 0.99, 20.0), &cfg));
         assert!(keep(&h("5NN 1T3 TU SP5XYZ/P", 0.99, 20.0), &cfg));
         assert!(!keep(&h("CQ TEST", 0.99, 20.0), &cfg)); // no callsign
+    }
+
+    #[test]
+    fn rbn_corrects_near_misses_only() {
+        let calls = ["OY1CT", "W2ILL"];
+        assert_eq!(correct("CQ DE OY1CI OY1CT K", &calls), ("CQ DE OY1CT OY1CT K".into(), true, true));
+        assert_eq!(correct("CQ W2IL W2ILL", &calls), ("CQ W2ILL W2ILL".into(), true, true));
+        // too far, or no digit: left alone
+        assert_eq!(correct("CQ DE UA1AB K", &calls), ("CQ DE UA1AB K".into(), false, false));
+        assert_eq!(correct("TEST", &calls), ("TEST".into(), false, false));
+        assert_eq!(edit_distance("OY1CT", "OY1CI"), 1);
     }
 }
