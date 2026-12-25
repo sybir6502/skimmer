@@ -8,6 +8,7 @@ mod cat;
 mod config;
 mod i18n;
 mod decoder;
+mod listen;
 mod neural;
 mod dsp;
 mod engine;
@@ -185,6 +186,9 @@ pub struct RunArgs {
     /// Every word read, with time and frequency, as JSON lines on this TCP port (for other programs; 0 = off)
     #[arg(long, default_value_t = 0)]
     pub words_port: u16,
+    /// Narrow receivers for listening to single stations over the network, on this TCP port (for other programs; 0 = off)
+    #[arg(long, default_value_t = 0)]
+    pub audio_port: u16,
     /// Send spots to this web service as JSON (HTTP POST; 50 MHz and up, live reception only)
     #[arg(long, value_name = "URL", default_value = "")]
     pub spot_url: String,
@@ -679,6 +683,7 @@ fn localize_run_args(cmd: clap::Command) -> clap::Command {
             "telnet_port" => M::ArgTelnetPort,
             "http_port" => M::ArgHttpPort,
             "words_port" => M::ArgWordsPort,
+            "audio_port" => M::ArgAudioPort,
             "spot_url" => M::ArgSpotUrl,
             "spot_auth" => M::ArgSpotAuth,
             "mycall" => M::ArgMycall,
@@ -845,6 +850,12 @@ fn start_web(r: &RunArgs, bands: Vec<web::Band>) {
         match words::serve(r.words_port, bands.iter().map(|b| b.shared.clone()).collect()) {
             Ok(p) => eprintln!("Words: port {p}"),
             Err(e) => eprintln!("Words: port {}: {e}", r.words_port),
+        }
+    }
+    if r.audio_port != 0 {
+        match listen::serve(r.audio_port, bands.iter().map(|b| b.shared.clone()).collect()) {
+            Ok(p) => eprintln!("Audio: port {p}"),
+            Err(e) => eprintln!("Audio: port {}: {e}", r.audio_port),
         }
     }
     if r.http_port == 0 {

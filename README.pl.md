@@ -284,6 +284,9 @@ nie ma hasła: nie wystawiaj portu do Internetu. `0` (domyślnie) wyłącza pane
 
 ### Słowa dla innych programów
 
+`--audio-port 7374` pozwala słuchać do 16 programom, każdemu innej stacji z dekodowanych
+pasm: klient wysyła częstotliwość w Hz i dostaje próbki I/Q wokół niej (`src/listen.rs`).
+
 `--words-port 7373` podaje po TCP każde słowo odczytane przez dekoder, z czasem,
 częstotliwością, siłą sygnału i pewnością, po jednym obiekcie JSON w wierszu.
 `skimmer words PLIK` zapisuje to samo z nagrania zrobionego z `--record`. Format

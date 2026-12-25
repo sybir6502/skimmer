@@ -104,6 +104,7 @@ pub enum M {
     ArgBands,
     ArgHttpPort,
     ArgWordsPort,
+    ArgAudioPort,
     ArgSpotUrl,
     ArgSpotAuth,
     ArgSpan,
@@ -559,6 +560,15 @@ fn table(m: M) -> [&'static str; 7] {
             "Cada palabra leída, con hora y frecuencia, como líneas JSON en este puerto TCP (para otros programas; 0 = apagado)",
             "Кожне прочитане слово з часом і частотою, рядками JSON на цьому порту TCP (для інших програм; 0 = вимкнено)",
             "Svaka pročitana riječ s vremenom i frekvencijom, kao JSON retci na ovom TCP portu (za druge programe; 0 = isključeno)",
+        ],
+        ArgAudioPort => [
+            "Narrow receivers for listening to single stations over the network, on this TCP port (for other programs; 0 = off)",
+            "Wąskie odbiorniki do słuchania pojedynczych stacji przez sieć, na tym porcie TCP (dla innych programów; 0 = wyłączone)",
+            "Ricevitori stretti per ascoltare singole stazioni via rete, su questa porta TCP (per altri programmi; 0 = spento)",
+            "Schmale Empfänger zum Abhören einzelner Stationen über das Netz, auf diesem TCP-Port (für andere Programme; 0 = aus)",
+            "Receptores estrechos para escuchar estaciones sueltas por la red, en este puerto TCP (para otros programas; 0 = apagado)",
+            "Вузькі приймачі для прослуховування окремих станцій через мережу, на цьому порту TCP (для інших програм; 0 = вимкнено)",
+            "Uski prijamnici za slušanje pojedinih postaja preko mreže, na ovom TCP portu (za druge programe; 0 = isključeno)",
         ],
         ArgSpotUrl => [
             "Send spots to this web service as JSON (HTTP POST; 50 MHz and up, live reception only)",

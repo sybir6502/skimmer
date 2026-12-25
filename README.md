@@ -295,6 +295,10 @@ Like the web page it has no password: keep it off the Internet.
 {"t":1797689180.25,"ch":17,"hz":7014020,"snr":32,"wpm":30,"conf":0.97,"late":0.90,"word":"5NN"}
 ```
 
+`--audio-port 7374` lets up to 16 programs listen, each to another station of the
+bands being decoded: a client sends a frequency in Hz and gets the I/Q samples around
+it (`src/listen.rs`).
+
 With `--bands`, `--record iq.cs16` writes one file per band (`iq_7028.cs16`, ...).
 
 ### Running unattended

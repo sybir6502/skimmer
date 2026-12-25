@@ -52,6 +52,9 @@ grid = KO02MF
 # Every word read, as JSON lines over TCP, for other programs (0 = off)
 # words-port = 7373
 
+# Listening to single stations of the band, for other programs (0 = off)
+# audio-port = 7374
+
 # Send spots to a web service (needs mycall and grid; only
 # 50 MHz and up, live reception).
 # spot-auth is the HTTP header with your key, as the service requires it.

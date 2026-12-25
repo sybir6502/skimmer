@@ -59,6 +59,19 @@ pub struct Shared {
     pub input_msps: f32,
     /// Transceiver state shown in the status line (audio source).
     pub rig: String,
+    /// The band as it is decoded: sample rate and centre [Hz], and who else
+    /// gets the samples (`listen`).
+    pub baseband: (f64, f64),
+    pub taps: Vec<Sender<Arc<Vec<Complex32>>>>,
+}
+
+/// Hand the samples to those who listen; forget the ones that have gone.
+pub fn feed_taps(sh: &mut Shared, bb: &[Complex32]) {
+    if !sh.taps.is_empty() {
+        let b = Arc::new(bb.to_vec());
+        // One that is slow misses samples, it does not hold up the decoder.
+        sh.taps.retain(|t| !matches!(t.try_send(b.clone()), Err(crossbeam_channel::TrySendError::Disconnected(_))));
+    }
 }
 
 pub struct Engine {
@@ -174,6 +187,8 @@ impl Engine {
             sh.waterfall.clear();
             sh.channels.clear();
             sh.freq_range = analyzer.freq_range();
+            sh.baseband = (ddc.out_rate, cfg.band_center_hz);
+            sh.taps.clear();
             sh.rig = rig_state.map(|s| s.describe()).unwrap_or_default();
         }
 
@@ -345,6 +360,8 @@ impl Engine {
                         let mut sh = shared.lock().unwrap();
                         sh.rig = new.describe();
                         sh.freq_range = analyzer.freq_range();
+                        sh.baseband = (ddc.out_rate, bc);
+                        sh.taps.clear();
                         sh.channels.clear();
                         sh.waterfall.clear();
                         sh.status = tf(
@@ -364,6 +381,7 @@ impl Engine {
                         shared.lock().unwrap().status = format!("{}: {e}", crate::i18n::t(M::RecordError));
                         recorder = None;
                     }
+                    feed_taps(&mut shared.lock().unwrap(), &bb);
                     analyzer.process(&bb);
                     busy += t.elapsed();
                     samples += chunk.len() as u64;
