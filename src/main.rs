@@ -13,6 +13,7 @@ mod dsp;
 mod engine;
 mod upload;
 mod web;
+mod words;
 mod hl2;
 mod siggen;
 mod gui;
@@ -71,6 +72,8 @@ enum Cmd {
     Dataset(DatasetArgs),
     /// Training data from a real recording, labelled by the Bayesian decoder
     DatasetReal(DatasetRealArgs),
+    /// Write every word read in a recording, with time and frequency, as JSON lines
+    Words(WordsArgs),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -179,6 +182,9 @@ pub struct RunArgs {
     /// Web dashboard port (spots, channels, waterfall in a browser; 0 = off)
     #[arg(long, default_value_t = 0)]
     pub http_port: u16,
+    /// Every word read, with time and frequency, as JSON lines on this TCP port (for other programs; 0 = off)
+    #[arg(long, default_value_t = 0)]
+    pub words_port: u16,
     /// Send spots to this web service as JSON (HTTP POST; 50 MHz and up, live reception only)
     #[arg(long, value_name = "URL", default_value = "")]
     pub spot_url: String,
@@ -386,6 +392,24 @@ struct GenArgs {
 }
 
 #[derive(Args, Clone, Debug)]
+struct WordsArgs {
+    /// Recording made with --record (with its .meta file)
+    file: PathBuf,
+    /// Width of the decoded band [kHz]
+    #[arg(long, default_value_t = 64.0)]
+    span: f64,
+    /// Start this many seconds into the recording
+    #[arg(long, default_value_t = 0.0)]
+    skip: f64,
+    /// Decode this many seconds (0 = to the end)
+    #[arg(long, default_value_t = 0.0)]
+    seconds: f64,
+    /// Back end of the decoder
+    #[arg(long, value_enum, default_value_t = DecoderArg::Bayes)]
+    decoder: DecoderArg,
+}
+
+#[derive(Args, Clone, Debug)]
 struct BenchArgs {
     /// Number of test runs
     #[arg(long, default_value_t = 20)]
@@ -574,10 +598,11 @@ fn prepare_args() -> Vec<OsString> {
     let mut raw: Vec<OsString> = std::env::args_os().collect();
     let (cfg, cfg_lang) = config_args(&mut raw);
     // Config values go right after the subcommand (or the program name), so
-    // the command line, which follows, overrides them. `gen` takes none.
+    // the command line, which follows, overrides them. `gen` and other
+    // commands without the run options take none.
     let first = raw.get(1).map(|a| a.to_string_lossy().to_lowercase());
     match first.as_deref() {
-        Some("gen") | Some("bench") | Some("dataset") => {}
+        Some("gen" | "bench" | "dataset" | "dataset-real" | "words") => {}
         Some("gui") | Some("decode") => {
             raw.splice(2..2, cfg);
         }
@@ -653,6 +678,7 @@ fn localize_run_args(cmd: clap::Command) -> clap::Command {
             "looping" => M::ArgLoop,
             "telnet_port" => M::ArgTelnetPort,
             "http_port" => M::ArgHttpPort,
+            "words_port" => M::ArgWordsPort,
             "spot_url" => M::ArgSpotUrl,
             "spot_auth" => M::ArgSpotAuth,
             "mycall" => M::ArgMycall,
@@ -782,6 +808,12 @@ fn run(cli: Cli) -> Result<()> {
             let cfg = dataset_real::RealCfg { span_hz: d.span * 1e3, min_conf: d.min_conf, min_snr: d.min_snr };
             dataset_real::run(&d.file, &d.out, &cfg)
         }
+        Some(Cmd::Words(w)) => {
+            analyzer::set_bayes(w.decoder == DecoderArg::Bayes);
+            let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+            words::from_file(&w.file, w.span * 1e3, w.skip, w.seconds, &mut out)?;
+            Ok(std::io::Write::flush(&mut out)?)
+        }
         Some(Cmd::Dataset(d)) => {
             let cfg = dataset::DatasetCfg {
                 count: d.count,
@@ -809,6 +841,12 @@ fn run(cli: Cli) -> Result<()> {
 
 /// Start the web dashboard if `--http-port` is set.
 fn start_web(r: &RunArgs, bands: Vec<web::Band>) {
+    if r.words_port != 0 {
+        match words::serve(r.words_port, bands.iter().map(|b| b.shared.clone()).collect()) {
+            Ok(p) => eprintln!("Words: port {p}"),
+            Err(e) => eprintln!("Words: port {}: {e}", r.words_port),
+        }
+    }
     if r.http_port == 0 {
         return;
     }
@@ -838,7 +876,8 @@ fn decode_bands(
         let mut c = cfg.clone();
         c.band_center_hz = *f;
         c.input_center_hz = *f;
-        c.record = None;
+        // One recording per band: iq.cs16 -> iq_7028.cs16.
+        c.record = cfg.record.as_ref().map(|p| band_file(p, *f));
         engines.push(Engine::start_with(c, shared.clone(), Some(stx.clone()), Some(Box::new(s)))?);
         eprintln!("{}", shared.lock().unwrap().status);
         shareds.push(shared);
@@ -874,6 +913,22 @@ fn decode_bands(
             let load = format!("{:.0}", sh.dsp_load * 100.0);
             eprintln!("{f:.1} kHz: {}  {}", tf(M::LiveSummary, &[&sh.channels.len(), &load]), sh.status);
         }
+    }
+}
+
+/// `iq.cs16` for the band centred on 7028 kHz: `iq_7028.cs16`.
+fn band_file(p: &std::path::Path, hz: f64) -> PathBuf {
+    let stem = p.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    p.with_file_name(format!("{stem}_{}{ext}", hz / 1e3))
+}
+
+#[cfg(test)]
+mod band_file_tests {
+    #[test]
+    fn one_file_per_band() {
+        let f = |hz| super::band_file(std::path::Path::new("/r/iq.cs16"), hz).display().to_string();
+        assert_eq!((f(7_028e3), f(3_537.5e3)), ("/r/iq_7028.cs16".into(), "/r/iq_3537.5.cs16".into()));
     }
 }
 
@@ -941,6 +996,7 @@ fn decode(r: RunArgs) -> Result<()> {
     });
     if r.bands.len() > 1 || (r.bands.len() == 1 && r.source == SourceArg::Hl2) {
         anyhow::ensure!(r.source == SourceArg::Hl2, "--bands: --source hl2 only");
+        anyhow::ensure!(r.record_split.is_none(), "--bands: --record-split is not supported");
         anyhow::ensure!(r.bands.len() <= hl2::MAX_RX, "--bands: at most {} bands", hl2::MAX_RX);
         drop(cluster_seg);
         return decode_bands(r, cfg, stx, printer, cluster_bands);

@@ -103,6 +103,7 @@ pub enum M {
     ArgFreq,
     ArgBands,
     ArgHttpPort,
+    ArgWordsPort,
     ArgSpotUrl,
     ArgSpotAuth,
     ArgSpan,
@@ -549,6 +550,15 @@ fn table(m: M) -> [&'static str; 7] {
             "Puerto del panel web (spots, canales, cascada en el navegador; 0 = apagado)",
             "Порт веб-панелі (споти, канали, водоспад у браузері; 0 = вимкнено)",
             "Port web nadzorne ploče (spotovi, kanali, vodopad u pregledniku; 0 = isključeno)",
+        ],
+        ArgWordsPort => [
+            "Every word read, with time and frequency, as JSON lines on this TCP port (for other programs; 0 = off)",
+            "Każde odczytane słowo z czasem i częstotliwością, jako wiersze JSON na tym porcie TCP (dla innych programów; 0 = wyłączone)",
+            "Ogni parola letta, con ora e frequenza, come righe JSON su questa porta TCP (per altri programmi; 0 = spento)",
+            "Jedes gelesene Wort mit Zeit und Frequenz als JSON-Zeilen auf diesem TCP-Port (für andere Programme; 0 = aus)",
+            "Cada palabra leída, con hora y frecuencia, como líneas JSON en este puerto TCP (para otros programas; 0 = apagado)",
+            "Кожне прочитане слово з часом і частотою, рядками JSON на цьому порту TCP (для інших програм; 0 = вимкнено)",
+            "Svaka pročitana riječ s vremenom i frekvencijom, kao JSON retci na ovom TCP portu (za druge programe; 0 = isključeno)",
         ],
         ArgSpotUrl => [
             "Send spots to this web service as JSON (HTTP POST; 50 MHz and up, live reception only)",

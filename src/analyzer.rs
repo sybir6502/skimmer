@@ -53,6 +53,8 @@ pub struct ChannelView {
     pub wpm: f32,
     pub snr_db: f32,
     pub text: String,
+    /// Confidence of every byte of `text`; empty if the decoder has none.
+    pub conf: Vec<f32>,
     pub call: Option<String>,
     /// Seconds since the last keyed element.
     pub quiet_s: f32,
@@ -912,6 +914,10 @@ impl Analyzer {
                 (Some(s), _) => s.text.clone(),
                 (None, Some(b)) => b.text.clone(),
                 _ => c.dec.text.clone(),
+            },
+            conf: match (&c.nn, &c.bayes) {
+                (None, Some(b)) => b.conf.clone(),
+                _ => Vec::new(),
             },
             call: c.calls.best_call().map(|s| s.to_string()),
             quiet_s: (self.frame.saturating_sub(c.dec.last_mark_frame)) as f32 / self.fr,

@@ -272,6 +272,8 @@ pub struct BayesDecoder {
     flushed: bool,
     /// Committed text (bounded) and what was added since `take_new`.
     pub text: String,
+    /// Confidence of every character of `text` (ASCII only: one per byte).
+    pub conf: Vec<f32>,
     new_text: String,
     new_conf: Vec<f32>,
     /// Frame mode: log-likelihood ratios (key down : key up) of the frames
@@ -329,6 +331,7 @@ impl BayesDecoder {
             hyps: Vec::new(),
             flushed: true,
             text: String::new(),
+            conf: Vec::new(),
             new_text: String::new(),
             new_conf: Vec::new(),
             look: std::collections::VecDeque::new(),
@@ -566,11 +569,14 @@ impl BayesDecoder {
                 continue;
             }
             self.text.push(c);
+            self.conf.push(p);
             self.new_text.push(c);
             self.new_conf.push(p);
         }
         if self.text.len() > MAX_TEXT {
-            self.text.drain(..self.text.len() - MAX_TEXT / 2);
+            let cut = self.text.len() - MAX_TEXT / 2;
+            self.text.drain(..cut);
+            self.conf.drain(..cut);
         }
     }
 }

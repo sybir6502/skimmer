@@ -282,6 +282,21 @@ be switched off on the page (the choice is remembered in the browser), which
 helps over a slow link. The page has no password: do not expose the port to
 the Internet. `0` (the default) turns it off.
 
+### Words for other programs
+
+`--words-port 7373` serves every word the decoder reads, with its time,
+frequency, signal strength and confidence, as one JSON object per line over
+TCP. `skimmer words FILE` writes the same for a recording made with
+`--record`. The format is described in `src/words.rs`. ContestCompanion, a
+separate program that tells a contest operator whom to call next, uses it.
+Like the web page it has no password: keep it off the Internet.
+
+```
+{"t":1797689180.25,"ch":17,"hz":7014020,"snr":32,"wpm":30,"conf":0.97,"late":0.90,"word":"5NN"}
+```
+
+With `--bands`, `--record iq.cs16` writes one file per band (`iq_7028.cs16`, ...).
+
 ### Running unattended
 
 A skimmer next to the radio can run as a systemd user service with

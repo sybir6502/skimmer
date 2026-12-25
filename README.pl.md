@@ -282,6 +282,21 @@ przy skimmerze pracującym bez ekranu przy radiu. Wodospad można wyłączyć na
 stronie (wybór zapamiętuje przeglądarka), co pomaga przy wolnym łączu. Strona
 nie ma hasła: nie wystawiaj portu do Internetu. `0` (domyślnie) wyłącza panel.
 
+### Słowa dla innych programów
+
+`--words-port 7373` podaje po TCP każde słowo odczytane przez dekoder, z czasem,
+częstotliwością, siłą sygnału i pewnością, po jednym obiekcie JSON w wierszu.
+`skimmer words PLIK` zapisuje to samo z nagrania zrobionego z `--record`. Format
+opisuje `src/words.rs`. Korzysta z tego ContestCompanion, osobny program, który
+podpowiada operatorowi w zawodach, kogo zawołać. Tak jak strona WWW nie ma to
+hasła: nie wystawiaj portu do Internetu.
+
+```
+{"t":1797689180.25,"ch":17,"hz":7014020,"snr":32,"wpm":30,"conf":0.97,"late":0.90,"word":"5NN"}
+```
+
+Z `--bands` opcja `--record iq.cs16` zapisuje osobny plik na pasmo (`iq_7028.cs16`, ...).
+
 ### Praca bez nadzoru
 
 Skimmer przy radiu może działać jako usługa użytkownika systemd z

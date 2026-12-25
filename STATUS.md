@@ -390,6 +390,18 @@ Większości brakujących stacji pobliskie skimmery RBN też nie słyszały mocn
 TEST, QRZ (`only_dots`), a niepewne odczyty tylko przy CQ/DE.
 Kilka skimmerów pod jednym znakiem numeruje się w konfiguracji: `mycall = SQ5TK-1`.
 
+## Słowa dla innych programów (2026-12-25)
+
+`--words-port` (na żywo) i `skimmer words` (z nagrania) podają każde odczytane
+słowo z czasem, częstotliwością i pewnością. Korzysta z tego ContestCompanion:
+program do zawodów, od 2026-12-25 w osobnym repozytorium. Stara gałąź `contest`
+to jego początek, już nierozwijana. Do poprawy po stronie skimmera: ostatnie
+słowo nadania przychodzi z medianą 1,5 s po jego końcu, a pewność z dekodera
+Bayesa jest wysoka także dla szumu z samych kropek.
+
+`--bands` z `--record` zapisuje osobny plik na pasmo. Tak nagra się TTC
+2026-12-29 (80 i 40 m naraz, `ttc.timer` w Siedlcach, wynik w `rec/`).
+
 ## Zadania na przyszłość
 
 0. **Pokrycie:** wołający na częstotliwości prowadzącego (dekodowani, ale
