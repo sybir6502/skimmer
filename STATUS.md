@@ -399,6 +399,10 @@ to jego początek, już nierozwijana. Do poprawy po stronie skimmera: ostatnie
 słowo nadania przychodzi z medianą 1,5 s po jego końcu, a pewność z dekodera
 Bayesa jest wysoka także dla szumu z samych kropek.
 
+`--audio-port` (`listen.rs`): do 16 programów naraz słucha pojedynczych stacji, każdy
+innej. Klient wysyła częstotliwość, dostaje próbki I/Q wokół niej (8 kHz).
+Zwyczajowo to port słów + 1.
+
 Poprawka tego samego dnia: koniec słowa rozpoznaje się po tym, że Bayes nic nie
 dopisał przez 16 kropek. Wcześniej ciszę mierzył klasyczny dekoder, który słabszych
 stacji nie słyszy, i słowa były rozcinane. Na 2 × 4 min zawodów: dobrych odczytów
