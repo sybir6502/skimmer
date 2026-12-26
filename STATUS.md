@@ -445,8 +445,12 @@ sumy plików źródłowych z repozytorium, nie tylko patrzeć, czy usługa ruszy
 
 24.12 o 23:33:34, 25.12 o 11:33:36 i 23:33:36 CET HL2 przestaje odpowiadać na ok. 80 s
 („not found on the network”), potem wraca samo. Nagranie dzieli się wtedy na dwa pliki
-z luką ok. 80 s. Przyczyna nieustalona; równy odstęp pasuje do odnawiania adresu (DHCP)
-albo mostka Wi-Fi. Skrypty nagrywania to wytrzymują.
+z luką ok. 80 s. Skrypty nagrywania to wytrzymują.
+
+Przyczyna: **mostek Wi-Fi D-Link**, a nie HL2. Pomiar pingami co sekundę 26.12: o 11:33:33
+zniknęły w tej samej sekundzie mostek, NAS i HL2 (oba za nim), wróciły po 67–76 s; router
+i malina bez jednej straty. Rezerwacja adresu HL2 w routerze nic nie zmieniła. Nieustalone,
+dlaczego mostek robi to co 12 godzin (własna dzierżawa DHCP? zaplanowany restart?).
 
 ## Słowa dla innych programów (2026-12-25)
 
