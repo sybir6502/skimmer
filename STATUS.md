@@ -436,6 +436,18 @@ odczytu): z 12 kandydatów odpada 10, same przypadkowe; zostają SN5WLF i S52ATS
 (9 WPM, 11 dB, pewnie też fałszywy, ale skimmer go nie wysłał). Zawody na 40 m,
 4 × 4 min: 322 → 322 spoty, te same. Nieusunięta przyczyna: licznik bez wygasania.
 
+Wgrane na oba skimmery 2 m 26.12: Warszawa 08:23, malina 08:58. Na malinie do tego
+czasu działała wersja z 24.12: wdrożenie 25.12 zbudowało stare źródła, więc rozklejanie
+z testu w terenie (`974cb7b`) działa tam dopiero od 26.12. Przy wgrywaniu porównywać
+sumy plików źródłowych z repozytorium, nie tylko patrzeć, czy usługa ruszyła.
+
+### HL2 znika z sieci co 12 godzin (2026-12-26)
+
+24.12 o 23:33:34, 25.12 o 11:33:36 i 23:33:36 CET HL2 przestaje odpowiadać na ok. 80 s
+(„not found on the network”), potem wraca samo. Nagranie dzieli się wtedy na dwa pliki
+z luką ok. 80 s. Przyczyna nieustalona; równy odstęp pasuje do odnawiania adresu (DHCP)
+albo mostka Wi-Fi. Skrypty nagrywania to wytrzymują.
+
 ## Słowa dla innych programów (2026-12-25)
 
 `--words-port` (na żywo) i `skimmer words` (z nagrania) podają każde odczytane
