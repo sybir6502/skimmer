@@ -452,6 +452,39 @@ zniknęły w tej samej sekundzie mostek, NAS i HL2 (oba za nim), wróciły po 67
 i malina bez jednej straty. Rezerwacja adresu HL2 w routerze nic nie zmieniła. Nieustalone,
 dlaczego mostek robi to co 12 godzin (własna dzierżawa DHCP? zaplanowany restart?).
 
+### Douczanie na osłabionych prawdziwych sygnałach (2026-12-26)
+
+Gałąź `nn-rbn` (z `words` + etykiety RBN z `sdrplay-rbn`).
+
+* **Dlaczego wcześniejsze douczanie nic nie dawało:** podpisane prawdziwe nadawania są silne
+  (mediana 35 dB), więc klasyczny dekoder i tak je czyta. `train_cw.py --weak 0.6` osłabia
+  je do 5–16 dB i dodaje szum o korelacji takiej jak w analizatorze; tekst zostaje pewny.
+  `--max-same 40` ogranicza powtórki tego samego tekstu. Walidacja podaje CER także po
+  osłabieniu do 12, 9 i 6 dB.
+* **Błąd:** przy 64 kHz (wszystkie nagrania od 21.12) i 250 kHz FFT dawało prążki 62,5 Hz
+  i 500 ramek/s, a sieć uczyła się na 375–390. Poprawione w `fft_size` (`analyzer.rs`).
+  Klasyczny dekoder bez zmian w wyniku (234 stacje przed i po).
+* `cudnn.benchmark` wyłączone: pierwsza epoka 10 razy szybsza.
+* `dataset-real`: przyjmuje raporty z DOK (`TU 5NN P01`), nie „poprawia” znaku, który sam
+  jest w bazie (OK2PWX / OK2PXX). Spokojne pasmo daje najwyżej kilkadziesiąt pewnych nadawań
+  na godzinę, zawody tysiące.
+* `model_szum1`: start z `model_rbn1`, dane syntetyczne + zawody 19.12 i 26.12, 16 epok, 85 min.
+  CER na ostatnich 11 min nagrania (te same stacje co w nauce, więc wynik zawyżony),
+  przy 12 / 9 / 6 dB: 0,070 / 0,115 / 0,213; `model_rbn1` 0,222 / 0,367 / 0,574.
+
+Egzamin: 24 minuty zawodów DARC poza nauką, 311 stacji słyszanych przez RBN w okolicy,
+`SKIMMER_NN_ALONE=1` (sieć bez potwierdzania klasycznym dekoderem):
+
+| dekoder | stacje | nieznane w RBN | stacje przy szumie +15 dB | nieznane |
+|---|---|---|---|---|
+| bayes | 234 | 5 | 159 | 3 |
+| + `model_rbn1` | 247 | 8 | 170 | 7 |
+| + `model_szum1` | 255 | 8 | 185 | 6 |
+
+Większość brakujących stacji bayes też odczytał (78 znaków), głównie jako wołających kogoś
+innego; na ich własnej częstotliwości była u nas silniejsza stacja. Koszt: z siecią
+ok. 4 rdzenie laptopa na 54 kHz pasma w zawodach.
+
 ## Słowa dla innych programów (2026-12-25)
 
 `--words-port` (na żywo) i `skimmer words` (z nagrania) podają każde odczytane
