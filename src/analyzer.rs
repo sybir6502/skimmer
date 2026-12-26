@@ -418,9 +418,19 @@ pub struct Analyzer {
     pub start_unix: Option<f64>,
 }
 
+/// FFT length for bins of about `BIN_HZ`: a power of two where one fits
+/// (48, 96, 192 kHz...), otherwise a multiple of 64. At 64 kHz a power of
+/// two would give 62.5 Hz bins and 500 frames/s, a third off what the neural
+/// decoder was trained on.
+fn fft_size(fs: f64) -> usize {
+    let n = fs / BIN_HZ;
+    let p = n.log2().round().exp2();
+    if (p / n - 1.0).abs() < 0.1 { p as usize } else { ((n / 64.0).round() as usize).max(1) * 64 }
+}
+
 impl Analyzer {
     pub fn new(fs: f64, center_hz: f64) -> Self {
-        let n = (fs / BIN_HZ).log2().round().exp2() as usize;
+        let n = fft_size(fs);
         let hop = n / 8;
         let window: Vec<f32> = (0..n)
             .map(|i| {
@@ -988,6 +998,18 @@ impl Analyzer {
 #[cfg(test)]
 mod nn_input_tests {
     use super::*;
+
+    #[test]
+    fn bins_near_48_hz_at_any_rate() {
+        for fs in [6000.0, 6250.0, 48e3, 96e3, 192e3] {
+            assert!(fft_size(fs).is_power_of_two(), "{fs}");
+        }
+        for fs in [6000.0, 6250.0, 48e3, 64e3, 96e3, 192e3, 250e3, 384e3, 2e6, 2.4e6] {
+            let bin = fs / fft_size(fs) as f64;
+            assert!((bin - BIN_HZ).abs() < 5.0, "{fs}: {bin} Hz");
+        }
+        assert_eq!(fft_size(64e3), 1344);
+    }
 
     /// The neural input of a carrier is not zero.
     #[test]
