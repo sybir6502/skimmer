@@ -147,13 +147,59 @@ def word_chunks(keys, text, max_words, rng):
     return [(cuts[j], cuts[j + 1] - cuts[j], " ".join(g)) for j, g in enumerate(groups)]
 
 
+def impossible(text, seconds, wpm):
+    """A label too long for its signal: it would need over 60 WPM and twice
+    the measured speed (a real recording: "TU DE YU0A" on one second)."""
+    units = sum(sum(3 if s == "-" else 1 for s in MORSE[c]) + len(MORSE[c]) + 2 for w in text.split() for c in w)
+    units += 4 * (len(text.split()) - 1) - 3
+    needed = 1.2 * units / max(seconds, 1e-3)
+    return needed > 60 and needed > 2 * wpm
+
+
+def noise_bank(frames, seed=7):
+    """Noise as the analyzer sees it in bins b-1, b, b+1: a sliding Hann
+    window (128 samples, step 16), so it is correlated between frames and
+    between bins. Shape (6, frames), mean power 1 per bin."""
+    n, hop = 128, 16
+    rng = np.random.default_rng(seed)
+    m = frames * hop + n
+    x = (rng.standard_normal(m, np.float32) + 1j * rng.standard_normal(m, np.float32)).astype(np.complex64)
+    w = 0.5 - 0.5 * np.cos(2 * np.pi * np.arange(n) / n)
+    k = np.array([-1, 0, 1])
+    tones = (w[:, None] * np.exp(-2j * np.pi * k * np.arange(n)[:, None] / n) / np.sqrt(2 * np.sum(w * w))).astype(np.complex64)
+    fr = np.lib.stride_tricks.sliding_window_view(x, n)[::hop][:frames]
+    out = np.empty((6, frames), dtype=np.float32)
+    for s in range(0, frames, 20000):
+        t = np.arange(s, min(s + 20000, frames))
+        y = (fr[s:s + 20000] @ tones) * np.exp(-2j * np.pi * k * hop * t[:, None] / n)
+        out[0::2, s:s + 20000] = y.real.T
+        out[1::2, s:s + 20000] = y.imag.T
+    return out
+
+
+def weaken(f, level_db, snr_db, bank, at):
+    """A strong real signal brought down to `level_db` over the noise, which
+    is added: nearly all labelled transmissions are strong ones, though the
+    weak ones are those the network is needed for. Weaker signals stay."""
+    p = np.percentile(f[2] ** 2 + f[3] ** 2, 90)
+    g2 = 10 ** (level_db / 10) / max(p, 1e-6)
+    if g2 >= 1:
+        return f
+    own = min(1.0, 10 ** ((18 - snr_db) / 10))  # noise left in f by the level cap
+    return (f * math.sqrt(g2) + bank[:, at:at + f.shape[1]]) / math.sqrt(1 + g2 * own)
+
+
 class Data:
-    def __init__(self, dirs, max_frames, min_snr=None, chunk_words=0):
+    def __init__(self, dirs, max_frames, min_snr=None, chunk_words=0, weak=0.0, max_same=0):
+        self.weak = weak  # share of real examples weakened in training
+        self.bank = None
+        self.dirs = dirs
+        same = {}
         self.items = []  # (dir index, first frame, frames, text, meta); joined: (None, (a, gap, b), ...)
         self.firsts, self.lasts = [], []  # items that start / end a transmission
         self.feat = []
         self.keys = []
-        skipped = 0
+        skipped = wrong = repeated = 0
         for di, d in enumerate(dirs):
             n = os.path.getsize(os.path.join(d, "keys.u8"))
             self.feat.append(np.memmap(os.path.join(d, "features.f16"), dtype="<f2", mode="r", shape=(n, 6)))
@@ -167,6 +213,14 @@ class Data:
                     if not text or any(c not in VOCAB for c in text):
                         skipped += 1
                         continue
+                    if e.get("real") and impossible(text, e["frames"] / e["fr"], e["wpm"]):
+                        wrong += 1
+                        continue
+                    if max_same and e.get("real"):
+                        same[di, text] = same.get((di, text), 0) + 1
+                        if same[di, text] > max_same:
+                            repeated += 1
+                            continue
                     if chunk_words:
                         rng = random.Random(e["id"])
                         parts = word_chunks(self.keys[di][e["frame"]:e["frame"] + e["frames"]], text, chunk_words, rng)
@@ -187,6 +241,10 @@ class Data:
                     self.lasts.append(len(self.items) - 1)
         if skipped:
             print(f"skipped {skipped} examples (too long or unknown characters)")
+        if repeated:
+            print(f"skipped {repeated} real examples with a text already seen {max_same} times in that recording")
+        if wrong:
+            print(f"skipped {wrong} real examples whose label cannot fit in the signal")
 
     def split(self, every, val_after=None):
         """Validation: every n-th example by id; with val_after, also every
@@ -196,7 +254,8 @@ class Data:
             if val_after is not None and "unix" in e:
                 return e["unix"] >= val_after
             return e["id"] % every == 0
-        val = [i for i, it in enumerate(self.items) if is_val(it[4])]
+        # a directory given several times (to weigh it more) is checked once
+        val = [i for i, it in enumerate(self.items) if is_val(it[4]) and self.dirs.index(self.dirs[it[0]]) == it[0]]
         train = [i for i, it in enumerate(self.items) if not is_val(it[4])]
         return train, val
 
@@ -228,16 +287,22 @@ class Data:
             new.append(len(self.items) - 1)
         return new
 
-    def frames(self, i, augment):
-        """Features (6, n) and key flags (n,) of item i."""
-        di, f0, n, _, _ = self.items[i]
+    def frames(self, i, augment, level=None):
+        """Features (6, n) and key flags (n,) of item i; `level`: real
+        signals weakened to this many dB over the noise (same every time)."""
+        di, f0, n, _, e = self.items[i]
         if di is None:
             a, gap, b = f0
-            fa, ka = self.frames(a, augment)
-            fb, kb = self.frames(b, augment)
+            fa, ka = self.frames(a, augment, level)
+            fb, kb = self.frames(b, augment, level)
             noise = np.random.standard_normal((6, gap)).astype(np.float32) * 0.707
             return np.concatenate([fa, noise, fb], axis=1), np.concatenate([ka, np.zeros(gap, np.float32), kb])
         f = np.asarray(self.feat[di][f0:f0 + n], dtype=np.float32).T
+        if e.get("real") and (level is not None or augment and random.random() < self.weak):
+            if self.bank is None:
+                self.bank = noise_bank(300_000)
+            at = i * 7919 if level is not None else random.randrange(1 << 30)
+            f = weaken(f, random.uniform(5, 16) if level is None else level, e["snr_db"], self.bank, at % (self.bank.shape[1] - n))
         if augment:
             # random carrier phase: rotate all three bins together
             a = random.uniform(0, 2 * math.pi)
@@ -263,7 +328,7 @@ class Data:
             random.shuffle(out)
         return out
 
-    def load(self, batch, augment):
+    def load(self, batch, augment, level=None):
         t = max(self.items[i][2] for i in batch)
         t = (t + DECIM - 1) // DECIM * DECIM
         x = np.zeros((len(batch), 6, t), dtype=np.float32)
@@ -271,7 +336,7 @@ class Data:
         lens, targets, tlens, texts = [], [], [], []
         for j, i in enumerate(batch):
             _, _, n, text, _ = self.items[i]
-            f, kk = self.frames(i, augment)
+            f, kk = self.frames(i, augment, level)
             x[j, :, :n] = f
             k[j, :n] = kk
             lens.append(n)
@@ -371,13 +436,13 @@ def export(model, path, device):
 # ---------------------------------------------------------------- training
 
 
-def evaluate(model, data, val, device, batch_frames, limit=None):
+def evaluate(model, data, val, device, batch_frames, limit=None, level=None):
     model.eval()
     errs = chars = 0
     examples = []
     with torch.no_grad():
         for batch in data.batches(val, batch_frames, False):
-            x, _, lens, _, _, texts = data.load(batch, False)
+            x, _, lens, _, _, texts = data.load(batch, False, level)
             logits, _ = model(x.to(device))
             for j, text in enumerate(texts):
                 n = out_len(int(lens[j]))
@@ -413,6 +478,8 @@ def main():
     ap.add_argument("--init", default=None, help="start from the weights in this checkpoint (fresh optimizer and schedule)")
     ap.add_argument("--val-after", type=float, default=None, help="real recordings: validate on examples from this unix time on, train on those before")
     ap.add_argument("--eval-only", action="store_true", help="only report the CER of --init on all of --data (no training)")
+    ap.add_argument("--weak", type=float, default=0.0, help="real recordings: share of examples weakened to 5..16 dB with added noise in training")
+    ap.add_argument("--max-same", type=int, default=0, help="real recordings: at most this many examples with the same text per recording")
     ap.add_argument("--no-amp", action="store_true", help="train in fp32 on GPU (faster on cards without fast fp16, e.g. GTX 10xx)")
     args = ap.parse_args()
 
@@ -422,12 +489,14 @@ def main():
                           ("cpu" if args.device == "auto" else args.device))
     if device.type == "cuda":
         print(f"GPU: {torch.cuda.get_device_name(device)}")
-        torch.backends.cudnn.benchmark = True
+        # nearly every batch of the first epoch has a new shape: benchmarking
+        # each of them made that epoch ten times slower (3 s per step)
+        torch.backends.cudnn.benchmark = False
     else:
         print("CPU (no CUDA): fine for a quick test, slow for real training")
     batch_frames = args.batch_frames or (1_500_000 if device.type == "cuda" else 100_000)
 
-    data = Data(args.data, int(args.max_seconds * 391), args.min_snr, args.chunk_words)
+    data = Data(args.data, int(args.max_seconds * 391), args.min_snr, args.chunk_words, args.weak, args.max_same)
     train, val = data.split(args.val_every, args.val_after)
     if args.join:
         max_frames = int(args.max_seconds * 391)
@@ -446,6 +515,9 @@ def main():
         print(f"CER {cer:.3f} on {len(every)} examples")
         for ref, hyp in ex:
             print(f"   sent: {ref}\n    got: {hyp}")
+        real = [i for i in every if data.items[i][4].get("real")]
+        for level in (12, 9, 6) if real else ():
+            print(f"   real weakened to {level} dB: CER {evaluate(model, data, real, device, batch_frames, level=level)[0]:.3f}")
         return 0
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-2)
     steps_per_epoch = len(data.batches(train, batch_frames, False))
@@ -502,6 +574,8 @@ def main():
         if val_real and len(val_real) < len(val):
             cer_real, ex_real = evaluate(model, data, val_real, device, batch_frames)
             print(f"   real recordings: CER {cer_real:.3f} ({len(val_real)} examples)")
+            weak = [f"{level} dB {evaluate(model, data, val_real, device, batch_frames, level=level)[0]:.3f}" for level in (12, 9, 6)]
+            print(f"   the same weakened: CER {', '.join(weak)}")
             ex = ex[:2] + ex_real[:3]
         for ref, hyp in ex:
             print(f"   sent: {ref}\n    got: {hyp}")
