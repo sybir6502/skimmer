@@ -32,7 +32,7 @@ otwarć pasm i uczciwe porównanie anten.
 Na komputerze przy HL2 skrypty nazywają się `~/skimmer/latarnie.sh`
 i `~/skimmer/latarnie-analiza.sh`, a wyniki są w `~/skimmer/latarnie/<data_godzina UTC>/`.
 
-## Stan (2026-12-25)
+## Stan (2026-12-26)
 
 * Sztuczne latarnie dodane do prawdziwego szumu z 12 m: od -16 dB (w 500 Hz)
   wykryte wszystkie, przy -18 dB 4 z 6, od -20 dB żadna.
@@ -72,6 +72,28 @@ i `~/skimmer/latarnie-analiza.sh`, a wyniki są w `~/skimmer/latarnie/<data_godz
   zgłoszone jako wyłączone, wszystkie ledwo nad progiem (32–52), a kontrola dała
   12 fałszywych alarmów na 416 prób (dzień wcześniej 0 na 576). Tak samo
   wątpliwe są 4U1UN i JA2IGY na 18110. Pewne są wyniki od ok. 70 w górę.
+* **Trzecie nagranie: 2026-12-26, ta sama godzina i antena FD4:**
+
+  | kHz | Latarnia | Odebrana | SNR (100 W, 500 Hz) | Najsłabsza kreska | 25.12 |
+  |---|---|---|---|---|---|
+  | 14100 | 4X6TU | 2/2 | +2 dB | 1 W | +5 dB |
+  | 14100 | CS3B | 2/2 | -12 dB | 100 W | -1 dB |
+  | 14100 | 4S7B | 2/2 | -16 dB | 100 W | -16 dB |
+  | 14100 | OH2B | 2/2 | -16 dB | 100 W | brak |
+  | 18110 | 4X6TU | 2/2 | -4 dB | 1 W | +6 dB |
+  | 18110 | 4S7B | 2/2 | -11 dB | 100 W | -12 dB |
+  | 21150 | 4X6TU | 2/2 | +18 dB | 0,1 W | +14 dB |
+  | 21150 | 4S7B | 2/2 | -9 dB | 10 W | -11 dB |
+  | 24930 | 4X6TU | 2/2 | +11 dB | 1 W | niewiarygodne |
+  | 28200 | żadna | | | | |
+
+  OH2B ma wynik tylko 51, ale oba cykle i czas zgodny do 0,01 s. Niepewne,
+  po jednym cyklu: VK6RBP na 18110 (56, czas zgodny do 0,02 s), JA2IGY na 18110,
+  ZL6B i RR9O na 14100, OH2B na 21150.
+* Sam wynik powyżej 70 nie wystarcza: 26.12 na 18110 wyłączona 4U1UN dostała 189,
+  ale z czasem 0,34 s obok, w jednym cyklu, przy -26 dB. Kontrola na 18110 dała
+  31 fałszywych alarmów na 448 prób. Lepsze kryterium: oba cykle, `late` do ok. 0,15 s
+  i ta sama odchyłka Hz.
 * Przerwy wyszły różne: znak–kreska 0,15–0,55 s, między kreskami 0,05–0,45 s
   (7 odbiorów), więc w `beacons.py` zostają założone. Do kalibracji trzeba
   więcej mocnych odbiorów (jak 4X6TU na 21150).
@@ -84,9 +106,10 @@ i `~/skimmer/latarnie-analiza.sh`, a wyniki są w `~/skimmer/latarnie/<data_godz
    polskiego~~: zrobione, wyniki w „Stan”, pliki w `latarnie/2026-12-24_0815/`.
 2. Poprawić przerwy w `beacons.py`, gdy będzie więcej mocnych odbiorów.
 3. Nagranie na nowej antenie o tej samej godzinie: pierwsze zrobione 2026-12-25.
-   Kolejne 26–29.12 o 9:15 (`latarnie.timer`), bo propagacja zmienia się
+   Drugie 2026-12-26. Kolejne 27–29.12 o 9:15 (`latarnie.timer`), bo propagacja zmienia się
    z dnia na dzień.
-   Podnieść próg wykrycia, gdy kontrola daje dużo fałszywych alarmów.
+   W `beacons.py` wymagać zgodności dwóch cykli (czas i Hz), a próg podnosić,
+   gdy kontrola daje dużo fałszywych alarmów.
 4. Usunąć `latarnie.timer` i zacząć krok 2 planu.
 
 ## Pułapki
