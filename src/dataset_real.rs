@@ -85,13 +85,17 @@ fn edit_distance(a: &str, b: &str) -> usize {
 /// The text with every word that is a near miss of one of `calls` (at most
 /// two characters off, three or more long) replaced by that call, and
 /// whether any of `calls` is in the result and whether a word was changed.
-fn correct(text: &str, calls: &[&str]) -> (String, bool, bool) {
+/// A word that is itself a known call stays: OK2PWX may answer OK2PXX.
+fn correct(text: &str, calls: &[&str], known: &dyn Fn(&str) -> bool) -> (String, bool, bool) {
     let (mut found, mut changed) = (false, false);
     let words: Vec<String> = text
         .split(' ')
         .map(|w| {
             if calls.contains(&w) {
                 found = true;
+                return w.to_string();
+            }
+            if known(w) {
                 return w.to_string();
             }
             let best = calls
@@ -120,11 +124,20 @@ fn in_vocab(t: &str) -> bool {
 const WORDS: &[&str] = &[
     "CQ", "TEST", "DE", "TU", "K", "KN", "R", "RR", "QRZ", "QRZ?", "?", "AGN", "73", "TNX", "GL", "BK", "NR",
     "UP", "5NN", "599", "ENN", "5NT", "EE", "QSL", "QRL?", "PSE", "UR", "RST", "OP", "GM", "GA", "GE", "FB",
+    "XMAS", "ES", "VY", "HNY", "DR",
 ];
+
+/// Lowest confidence of a report without a callsign.
+const REPORT_CONF: f32 = 0.7;
 
 /// A report, serial number or zone, digits possibly cut to letters (5NN 1T3).
 fn is_number(w: &str) -> bool {
     w.len() <= 4 && w.chars().any(|c| c.is_ascii_digit()) && w.chars().all(|c| c.is_ascii_digit() || matches!(c, 'N' | 'T' | 'A' | 'E'))
+}
+
+/// A DOK, the district German stations send in their contests (P61).
+fn is_dok(w: &str) -> bool {
+    matches!(w.as_bytes(), [a, b, c] if a.is_ascii_uppercase() && b.is_ascii_digit() && c.is_ascii_digit())
 }
 
 /// A callsign in MASTER.SCP (with an optional /P, /M, /QRP or /digit).
@@ -142,14 +155,17 @@ fn in_scp(call: &str) -> bool {
 }
 
 /// Worth training on: read with confidence, every word a known word, a
-/// number or a known callsign, and at least one callsign. Garbage the
+/// number or a known callsign, and at least one callsign or, read with more
+/// confidence, a report with something after it (TU 5NN P01). Garbage the
 /// decoder was sure of (AY4NNY23E3I) does not pass.
 fn keep(h: &Harvested, cfg: &RealCfg, known: &dyn Fn(&str) -> bool) -> bool {
     if h.min_conf < cfg.min_conf || h.snr_db < cfg.min_snr || !in_vocab(&h.text) {
         return false;
     }
     let words: Vec<&str> = h.text.split(' ').collect();
-    words.iter().any(|w| is_known_call(w, known)) && words.iter().all(|w| WORDS.contains(w) || is_number(w) || is_known_call(w, known))
+    let report = words.iter().position(|w| matches!(*w, "5NN" | "599")).is_some_and(|i| i + 1 < words.len());
+    (words.iter().any(|w| is_known_call(w, known)) || report && h.min_conf >= REPORT_CONF)
+        && words.iter().all(|w| WORDS.contains(w) || is_number(w) || is_dok(w) || is_known_call(w, known))
 }
 
 /// With RBN: a transmission that holds (after correction) a call RBN
@@ -159,7 +175,7 @@ fn keep_rbn(text: &str, h: &Harvested, cfg: &RealCfg, calls: &[&str], known: &dy
     if h.snr_db < cfg.min_snr || !in_vocab(text) {
         return false;
     }
-    let ok = |w: &str| calls.contains(&w) || WORDS.contains(&w) || is_number(w) || is_known_call(w, known);
+    let ok = |w: &str| calls.contains(&w) || WORDS.contains(&w) || is_number(w) || is_dok(w) || is_known_call(w, known);
     text.split(' ').all(ok)
 }
 
@@ -187,7 +203,7 @@ impl Out {
             let mut verdict = keep(&h, cfg, &in_scp) as u8;
             if let Some(rbn) = &cfg.rbn {
                 let calls = rbn.near(unix, khz);
-                let (text, found, changed) = correct(&h.text, &calls);
+                let (text, found, changed) = correct(&h.text, &calls, &in_scp);
                 if found && keep_rbn(&text, &h, cfg, &calls, &in_scp) {
                     verdict = if changed { 3 } else { verdict.max(2) };
                     h.text = text;
@@ -333,16 +349,22 @@ mod tests {
         assert!(keep(&h("TEST UP0L", 0.99, 20.0), &cfg));
         assert!(keep(&h("5NN 1T3 TU SP5XYZ/P", 0.99, 20.0), &cfg));
         assert!(!keep(&h("CQ TEST", 0.99, 20.0), &cfg)); // no callsign
+        let cfg = RealCfg { min_conf: 0.5, ..cfg };
+        assert!(keep(&h("TU 5NN P01", 0.8, 20.0), &cfg)); // a report with a DOK
+        assert!(!keep(&h("TU 5NN P01", 0.6, 20.0), &cfg));
+        assert!(!keep(&h("TU 5NN", 0.8, 20.0), &cfg));
     }
 
     #[test]
     fn rbn_corrects_near_misses_only() {
         let calls = ["OY1CT", "W2ILL"];
-        assert_eq!(correct("CQ DE OY1CI OY1CT K", &calls), ("CQ DE OY1CT OY1CT K".into(), true, true));
-        assert_eq!(correct("CQ W2IL W2ILL", &calls), ("CQ W2ILL W2ILL".into(), true, true));
+        let known = |c: &str| c == "W2ILA";
+        assert_eq!(correct("W2ILL W2ILA", &calls, &known), ("W2ILL W2ILA".into(), true, false)); // another station
+        assert_eq!(correct("CQ DE OY1CI OY1CT K", &calls, &known), ("CQ DE OY1CT OY1CT K".into(), true, true));
+        assert_eq!(correct("CQ W2IL W2ILL", &calls, &known), ("CQ W2ILL W2ILL".into(), true, true));
         // too far, or no digit: left alone
-        assert_eq!(correct("CQ DE UA1AB K", &calls), ("CQ DE UA1AB K".into(), false, false));
-        assert_eq!(correct("TEST", &calls), ("TEST".into(), false, false));
+        assert_eq!(correct("CQ DE UA1AB K", &calls, &known), ("CQ DE UA1AB K".into(), false, false));
+        assert_eq!(correct("TEST", &calls, &known), ("TEST".into(), false, false));
         assert_eq!(edit_distance("OY1CT", "OY1CI"), 1);
     }
 }
