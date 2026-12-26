@@ -422,6 +422,20 @@ a dwa odczyty to wtedy za mało. Poprawki w `spots.rs`:
 Stara i nowa wersja na nagraniach (Bayes): 40 m wieczór 8 → 8, ranek 7 → 7, zawody
 209 → 209 spotów, te same; test w terenie: spot już z 15:37 zamiast 15:39.
 
+### Fałszywe spoty z szumu (2026-12-26)
+
+Skimmer 2 m w Warszawie spotował `E5E` i `EI9E`: 6–7 dB, 46–60 WPM, na kanałach
+z ciągłym zakłóceniem. Kanał żyje wtedy godzinami, licznik odczytów znaku nie
+wygasa, więc przypadkowy ciąg w końcu zbiera ich dość na spot. Teraz sygnał
+poniżej 12 dB i od 45 WPM (`like_noise`) daje spot tylko wtedy, gdy wśród
+ostatnich 16 słów znak stoi przy CQ, DE, TEST lub QRZ albo jest dwa razy
+(`CallTracker::borne_out`). Zwykłych sygnałów to nie dotyczy.
+
+Sprawdzone: 12 h dziennika z Warszawy odtworzone przez `CallTracker` (bez pewności
+odczytu): z 12 kandydatów odpada 10, same przypadkowe; zostają SN5WLF i S52ATS
+(9 WPM, 11 dB, pewnie też fałszywy, ale skimmer go nie wysłał). Zawody na 40 m,
+4 × 4 min: 322 → 322 spoty, te same. Nieusunięta przyczyna: licznik bez wygasania.
+
 ## Słowa dla innych programów (2026-12-25)
 
 `--words-port` (na żywo) i `skimmer words` (z nagrania) podają każde odczytane

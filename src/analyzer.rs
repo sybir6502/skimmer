@@ -310,8 +310,18 @@ impl Channel {
                     }
                 }
             }
+            let (snr, wpm) = (self.dec.snr_db(), self.dec.wpm());
             for c in cands {
-                out.push((self.bin, c, self.dec.snr_db(), self.dec.wpm()));
+                if crate::spots::like_noise(snr, wpm)
+                    && !self.calls.borne_out(&c.call)
+                    && !self.nn_calls.borne_out(&c.call)
+                {
+                    // A later reading may qualify again.
+                    self.calls.forget_spot(&c.call);
+                    self.nn_calls.forget_spot(&c.call);
+                    continue;
+                }
+                out.push((self.bin, c, snr, wpm));
             }
             if retire {
                 break;

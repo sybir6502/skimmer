@@ -387,6 +387,23 @@ impl CallTracker {
         self.spotted.insert(call.to_string(), frame);
     }
 
+    /// True if the words read last bear `call` out: it follows CQ, DE, TEST
+    /// or QRZ, precedes TEST or CQ, or was read twice among them. A channel
+    /// that reads noise for hours collects enough readings of a chance call
+    /// (EI9E, E5E) for a spot, but they are far apart.
+    pub fn borne_out(&self, call: &str) -> bool {
+        let w = &self.words;
+        let is = |i: usize| as_callsign(&w[i]).as_deref() == Some(call);
+        let at: Vec<usize> = (0..w.len()).filter(|&i| is(i)).collect();
+        at.len() >= 2
+            || at.iter().any(|&i| {
+                let before = i.checked_sub(1).map(|j| w[j].as_str());
+                before.is_some_and(|p| {
+                    CONTEXT_BEFORE.contains(&p) || (GARBLED_DE.contains(&p) && i >= 2 && w[i - 2] == "CQ")
+                }) || w.get(i + 1).is_some_and(|n| n == "TEST" || n == "CQ")
+            })
+    }
+
     /// Undo a candidate that was not spotted after all, so that a later
     /// reading can qualify again.
     pub fn forget_spot(&mut self, call: &str) {
@@ -401,6 +418,12 @@ impl CallTracker {
             .max_by_key(|(_, f)| **f)
             .map(|(c, _)| c.as_str())
     }
+}
+
+/// Noise is read as short clicks: a weak signal at close to the highest speed
+/// the decoder knows. A spot there needs `CallTracker::borne_out`.
+pub fn like_noise(snr_db: f32, wpm: f32) -> bool {
+    snr_db < 12.0 && wpm >= 45.0
 }
 
 /// A signal report as sent in contests (5NN, 599, misread ENN or 5NT, or
@@ -798,6 +821,24 @@ mod tests {
         // Without CQ before it, D says nothing; one reading is not enough.
         assert!(calls("EE D SQ5TK SQ5TK EE ").is_empty());
         assert!(calls("CQCQCQD SQ5TK EE ").is_empty());
+    }
+
+    #[test]
+    fn chance_calls_in_noise() {
+        // 2 m in Warsaw, 2026-12-26: 144012.4 kHz, 60 WPM, 6 dB.
+        let noise = "E E E EE AUSE6 ?AI.T EE E E E EI9E UA??E8E I 151E .E?EYS 3CT 2S 2S E AW I6F 85IKD I 3 E ";
+        let mut t = CallTracker::default();
+        let got: Vec<_> = (0..6).flat_map(|_| t.feed(noise, 0, 1000)).collect();
+        assert!(got.iter().any(|c| c.call == "EI9E"), "enough readings for a spot");
+        assert!(!t.borne_out("EI9E"));
+        assert!(like_noise(6.0, 60.0));
+        // Ordinary signals are not asked for more, however weak or fast.
+        assert!(!like_noise(6.0, 25.0) && !like_noise(20.0, 50.0));
+        for text in ["CQ SP5ABC E E ", "E DE SP5ABC E ", "SP5ABC TEST ", "CQ DI SP5ABC ", "SP5ABC E SP5ABC E "] {
+            let mut t = CallTracker::default();
+            t.feed(text, 0, 1000);
+            assert!(t.borne_out("SP5ABC"), "{text}");
+        }
     }
 
     #[test]
