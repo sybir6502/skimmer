@@ -545,13 +545,15 @@ w Warszawie jako usługa użytkownika `rbn-proba` do 2027-01-02, dane w `~/skimm
 TTC 29.12 idzie z wyłączonym telnetem, więc jego `spots_live.txt` trzeba dołączyć osobno.
 Cel: niepotwierdzonych poniżej 1%.
 
-Sprawdzenie na spotach na żywo z DARC 26.12 (stary program, bez sieci, ok. 2 h):
+Sprawdzenie na spotach na żywo z DARC 26.12 (stary program, bez sieci, 9:00–11:00 UTC, tylko 40 m;
+wcześniejsza wersja tej tabeli liczyła też 80 m, stąd było 52% i 45%):
 
-| | znaki | niepotwierdzone | pokrycie |
-|---|---|---|---|
-| wszystkie spoty | 356 | 15 (4,2%) | 52% |
-| tylko CQ | 304 | 3 (1,0%) | 45% |
-| mediana pobliskich skimmerów RBN | | 0,9% | 55% |
+| | znaki | niepotwierdzone | pokrycie | miejsce wśród 57 |
+|---|---|---|---|---|
+| wszystkie spoty | 353 | 15 (4,2%) | 71% | 10 |
+| tylko CQ | 301 | 3 (1,0%) | 61% | 31 |
+| mediana pobliskich skimmerów RBN | | 0,8% | 64% | |
+| najlepszy z nich | | | 83% | 1 |
 
 Spoty `DE` (stacje bez CQ/TEST) dają prawie wszystkie niepotwierdzone znaki.
 
