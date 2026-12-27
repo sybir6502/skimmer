@@ -517,6 +517,22 @@ odniesienie: co najmniej 2 pobliskie skimmery, bez ocenianego). Nasze wyniki z p
 Doliczenie spotów RBN z 10 minut przed oknem (powtórki są wysyłane rzadko) daje w DARC miejsca 24 / 12 / 9
 i medianę 65%. Uwaga: ±0,5 kHz od mediany tylko dla skimmerów RBN zaniża ich wyniki i daje fałszywe 1. miejsce.
 
+### Kierunki anteny w Siedlcach na 40 m (2026-12-27)
+
+Punkt odniesienia przed porównaniem z GP na RSP1B. FD4 ok. 20 m (pół fali), odwrócone V, północ–południe,
+9 nagrań 24–27.12, siła tych samych stacji u nas i w pobliskich skimmerach RBN (dopasowany poziom każdego
+odbiornika), stacje do 2500 km, dB:
+
+| | N | E | S | SW | W | NW |
+|---|---|---|---|---|---|---|
+| my | +2,6 | +3,7 | +1,3 | +0,1 | -1,2 | +0,9 |
+| SP5GQ | +6,8 | +5,7 | -0,8 | -1,6 | -0,3 | +1,1 |
+| SQ5J | +5,6 | +0,9 | -1,0 | -1,1 | +0,4 | +3,4 |
+
+Wartości mówią o położeniu (większość odbiorników jest na zachód od nas), więc liczy się różnica do sąsiadów
+z Warszawy: wyraźnej dziury nie ma, na północ prawdopodobnie 3–4 dB słabiej (tylko ok. 20 stacji), na południe
+ok. 2 dB lepiej. NE i SE: za mało stacji. Skrypt i dane na laptopie: `~/skimmer-nagrania/kierunki/kier.py`.
+
 ### Próba na sucho przed wysyłaniem do RBN (od 2026-12-27)
 
 `tools/rbn_dryrun.py log` zapisuje równolegle spoty z portu telnet skimmera w Siedlcach i cały strumień RBN
