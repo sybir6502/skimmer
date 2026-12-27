@@ -493,6 +493,14 @@ Większość brakujących stacji bayes też odczytał (78 znaków), głównie ja
 innego; na ich własnej częstotliwości była u nas silniejsza stacja. Koszt: z siecią
 ok. 4 rdzenie laptopa na 54 kHz pasma w zawodach.
 
+**Na żywo od 2026-12-27, 6:23, na HL2 w Siedlcach** (potacat, normalny tryb z potwierdzaniem):
+`~/skimmer/skimmer-siec` z `~/skimmer/model_szum1.cwnn`, włączane drop-inem `00-siec.conf`.
+`~/skimmer/siec.sh off` wraca do starego programu, `on` włącza. Nagrania, latarnie i TTC używają
+starych programów. Potacat (4 rdzenie, bez AVX2) nadąża w zwykłym ruchu (2 min nagrania w 34 s),
+w zawodach nie: wtedy sieć pomija część kroków (`SHED_JOBS` w `neural.rs`, komunikat „The neural
+decoder is behind”), a klasyczny dekoder nie traci próbek. W teście na zawodach pominięta była
+połowa kroków, a opóźnienie nie narastało.
+
 **Dalej:** (1) stacje wołające TEST, odczytane przez bayesa, a niezaspotowane (DK9IW, F/DK9HE, YU0X);
 (2) wpuszczanie znaków z samej sieci przy wysokiej pewności; (3) uczenie na następnych zawodach.
 
