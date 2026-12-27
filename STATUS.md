@@ -501,6 +501,22 @@ w zawodach nie: wtedy sieć pomija część kroków (`SHED_JOBS` w `neural.rs`, 
 decoder is behind”), a klasyczny dekoder nie traci próbek. W teście na zawodach pominięta była
 połowa kroków, a opóźnienie nie narastało.
 
+### Miejsce wśród skimmerów RBN (te same egzaminy, 2026-12-27)
+
+Pobliskie skimmery RBN i my, ta sama reguła dla wszystkich (stacja zgłoszona gdziekolwiek w paśmie;
+odniesienie: co najmniej 2 pobliskie skimmery, bez ocenianego). Nasze wyniki z pliku, bez pomijania kroków.
+
+| | DARC, 54 odbiorniki, 329 stacji | zwykły ruch, 49 odbiorników, 65 stacji |
+|---|---|---|
+| Bayes | 72%, miejsce 9 | 23%, miejsce 17 |
+| Bayes + `model_szum1` | 76%, miejsce 7 | 25%, miejsce 15 |
+| `model_szum1` sam | 79%, miejsce 5 | 26%, miejsce 11 |
+| mediana RBN | 63% | 22% |
+| najlepsze | S53A 85%, OK2PMU 83%, S50ARX 82% | OK2PMU 48%, S53A 44%, DK3WW 42% |
+
+Doliczenie spotów RBN z 10 minut przed oknem (powtórki są wysyłane rzadko) daje w DARC miejsca 24 / 12 / 9
+i medianę 65%. Uwaga: ±0,5 kHz od mediany tylko dla skimmerów RBN zaniża ich wyniki i daje fałszywe 1. miejsce.
+
 ### Sieć liczona na innym komputerze (`nn-server`, `--nn-remote`, 2026-12-27)
 
 Potacat to maszyna wirtualna na Pentium Silver J5005: 4 rdzenie, bez AVX2 (typ procesora `host`
