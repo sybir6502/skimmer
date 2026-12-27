@@ -243,6 +243,9 @@ impl Engine {
         }
 
         let (tx, rx) = bounded::<Vec<Complex32>>(64);
+        if cfg.source.is_hardware() || matches!(cfg.source, SourceKind::File { realtime: true, .. }) {
+            crate::neural::LIVE.store(true, Ordering::Relaxed);
+        }
         // Source thread
         {
             let stop = stop.clone();

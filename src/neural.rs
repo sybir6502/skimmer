@@ -15,7 +15,7 @@ use num_complex::Complex32;
 use std::path::Path;
 use crossbeam_channel::{Receiver, Sender};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 struct Block {
@@ -374,6 +374,27 @@ const CTX: usize = 576; // about 1.5 s
 
 pub static STEPS_RUN: AtomicUsize = AtomicUsize::new(0);
 pub static STEPS_SKIPPED: AtomicUsize = AtomicUsize::new(0);
+/// Steps not run because the network was behind the radio (`LIVE`).
+pub static STEPS_SHED: AtomicUsize = AtomicUsize::new(0);
+/// Input in real time: a network slower than the input must not hold up the
+/// analyzer (samples would be lost, for the classic decoder too), so steps
+/// are left out when more than `SHED_JOBS` per worker are waiting, and one
+/// CPU thread is left to the rest of the program.
+pub static LIVE: AtomicBool = AtomicBool::new(false);
+const SHED_JOBS: usize = 4;
+
+fn workers() -> usize {
+    static N: OnceLock<usize> = OnceLock::new();
+    *N.get_or_init(|| {
+        let n = std::thread::available_parallelism().map_or(2, |n| n.get());
+        if LIVE.load(Ordering::Relaxed) { (n - 1).max(1) } else { n }
+    })
+}
+
+/// Whether a step must be left out with `waiting` jobs in the queue.
+fn behind(live: bool, waiting: usize, workers: usize) -> bool {
+    live && waiting > SHED_JOBS * workers
+}
 
 /// True if the window holds more frames clearly above the noise (6 dB in
 /// any of the three bins) than noise alone would give. Inputs are divided
@@ -396,14 +417,13 @@ struct Job {
     reply: Sender<Vec<Vec<f32>>>,
 }
 
-/// Worker threads shared by all channels (one per CPU thread), so the
+/// Worker threads shared by all channels (see `workers`), so the
 /// network runs on every core while the analyzer thread goes on.
 fn pool() -> &'static Sender<Job> {
     static POOL: OnceLock<Sender<Job>> = OnceLock::new();
     POOL.get_or_init(|| {
         let (tx, rx) = crossbeam_channel::unbounded::<Job>();
-        let n = std::thread::available_parallelism().map_or(2, |n| n.get());
-        for i in 0..n {
+        for i in 0..workers() {
             let rx = rx.clone();
             std::thread::Builder::new()
                 .name(format!("nn-{i}"))
@@ -492,7 +512,13 @@ impl Stream {
         let ws = self.next.saturating_sub(CTX).max(self.base);
         let we = (until + CTX).min(self.base + self.frames.len());
         let win = &self.frames[ws - self.base..we - self.base];
-        if has_signal(win) {
+        let signal = has_signal(win);
+        if signal && behind(LIVE.load(Ordering::Relaxed), pool().len(), workers()) {
+            if STEPS_SHED.fetch_add(1, Ordering::Relaxed).is_multiple_of(200) {
+                eprintln!("The neural decoder is behind: {} steps left out so far", STEPS_SHED.load(Ordering::Relaxed));
+            }
+            self.pending.push_back(Pending::Quiet);
+        } else if signal {
             STEPS_RUN.fetch_add(1, Ordering::Relaxed);
             let (reply, rx) = crossbeam_channel::bounded(1);
             let job = Job { m: m.clone(), win: win.to_vec(), reply };
@@ -572,6 +598,13 @@ impl Stream {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sheds_only_live_and_behind() {
+        assert!(!behind(false, 10_000, 4));
+        assert!(!behind(true, 16, 4));
+        assert!(behind(true, 17, 4));
+    }
 
     #[test]
     fn lengths() {

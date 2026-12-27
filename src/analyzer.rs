@@ -987,9 +987,10 @@ impl Analyzer {
         if self.neural.is_some() && std::env::var_os("SKIMMER_NN_STATS").is_some() {
             use std::sync::atomic::Ordering::Relaxed;
             eprintln!(
-                "nn steps: run {}, skipped {}",
+                "nn steps: run {}, skipped {}, left out {}",
                 neural::STEPS_RUN.load(Relaxed),
-                neural::STEPS_SKIPPED.load(Relaxed)
+                neural::STEPS_SKIPPED.load(Relaxed),
+                neural::STEPS_SHED.load(Relaxed)
             );
         }
     }
