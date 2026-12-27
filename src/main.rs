@@ -10,6 +10,7 @@ mod i18n;
 mod decoder;
 mod listen;
 mod neural;
+mod nnremote;
 mod dsp;
 mod engine;
 mod upload;
@@ -74,6 +75,8 @@ enum Cmd {
     Dataset(DatasetArgs),
     /// Training data from a real recording, labelled by the Bayesian decoder
     DatasetReal(DatasetRealArgs),
+    /// Run the neural decoder for a skimmer on another computer (its --nn-remote)
+    NnServer(NnServerArgs),
     /// Write every word read in a recording, with time and frequency, as JSON lines
     Words(WordsArgs),
 }
@@ -220,6 +223,9 @@ pub struct RunArgs {
     /// Neural decoder model (.cwnn file from train/train_cw.py); without it the classic decoder is used
     #[arg(long, value_name = "PATH")]
     pub model: Option<PathBuf>,
+    /// Let `skimmer nn-server` at this address (host:port, best the end of an SSH tunnel) help with the neural decoder; needs the same --model
+    #[arg(long, value_name = "HOST:PORT", requires = "model")]
+    pub nn_remote: Option<String>,
     /// Record the input samples to this file (cs16, with PATH.meta beside it) for playback with --source file
     #[arg(long, value_name = "PATH")]
     pub record: Option<PathBuf>,
@@ -363,11 +369,22 @@ impl RunArgs {
             },
             lo_offset_hz: self.lo_offset * 1e3,
             neural: load_model(self.model.as_deref())?,
+            nn_remote: self.nn_remote.clone(),
             record: self.record.clone(),
             record_split: self.record_split,
             start_unix: meta.and_then(|m| m.start_unix),
         })
     }
+}
+
+#[derive(Args)]
+struct NnServerArgs {
+    /// Neural decoder model, the same file as the skimmer's --model
+    #[arg(long)]
+    model: PathBuf,
+    /// Address to listen on; there is no authentication, so keep it local and use an SSH tunnel
+    #[arg(long, default_value = "127.0.0.1:7390")]
+    listen: String,
 }
 
 fn load_model(path: Option<&std::path::Path>) -> Result<Option<Arc<neural::Model>>> {
@@ -616,7 +633,7 @@ fn prepare_args() -> Vec<OsString> {
     // commands without the run options take none.
     let first = raw.get(1).map(|a| a.to_string_lossy().to_lowercase());
     match first.as_deref() {
-        Some("gen" | "bench" | "dataset" | "dataset-real" | "words") => {}
+        Some("gen" | "bench" | "dataset" | "dataset-real" | "words" | "nn-server") => {}
         Some("gui") | Some("decode") => {
             raw.splice(2..2, cfg);
         }
@@ -819,6 +836,7 @@ fn run(cli: Cli) -> Result<()> {
             print!("{}", bench::run(&cfg, b.json.as_deref())?);
             Ok(())
         }
+        Some(Cmd::NnServer(s)) => nnremote::serve(&s.listen, Arc::new(neural::Model::load(&s.model)?)),
         Some(Cmd::DatasetReal(d)) => {
             let n = anyhow::Context::with_context(spots::load_scp(&d.scp), || d.scp.display().to_string())?;
             eprintln!("MASTER.SCP: {n} calls");

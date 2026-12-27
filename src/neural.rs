@@ -27,6 +27,8 @@ struct Block {
 }
 
 pub struct Model {
+    /// Hash of the model file.
+    pub id: u64,
     c: usize,
     vocab: Vec<char>,
     decim: usize,
@@ -90,7 +92,6 @@ fn tanh_fast(y: f32) -> f32 {
     (p / q).clamp(-1.0, 1.0)
 }
 
-#[cfg(test)]
 /// Output frames for `t` input frames.
 pub fn out_len(t: usize) -> usize {
     t.div_ceil(2).div_ceil(2)
@@ -225,7 +226,8 @@ impl Model {
         }
         let head = r.tensor(v * c)?;
         let head_b = r.tensor(v)?;
-        let m = Model { c, vocab, decim, s1, s1_b, s2, s2_b, blocks, head, head_b };
+        let id = buf.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+        let m = Model { id, c, vocab, decim, s1, s1_b, s2, s2_b, blocks, head, head_b };
 
         // test vector from the exporter
         let t = r.u32()?;
@@ -251,6 +253,31 @@ impl Model {
     }
 
     /// Logits, one row of `classes()` values per output frame.
+    pub fn best_path(&self, x: &[[f32; 6]]) -> Best {
+        self.forward(x)
+            .iter()
+            .map(|row| {
+                let b = self.best(row);
+                (b as u8, 1.0 / row.iter().map(|&v| (v - row[b]).exp()).sum::<f32>())
+            })
+            .collect()
+    }
+
+    pub fn vocab_len(&self) -> usize {
+        self.vocab.len()
+    }
+
+    /// A small network with made-up weights.
+    #[cfg(test)]
+    pub fn toy() -> Model {
+        let (c, vocab) = (4, vec!['A', 'B', 'C']);
+        let w = |n: usize, k: usize| (0..n).map(|i| ((i * 29 + k) % 17) as f32 / 17.0 - 0.45).collect::<Vec<f32>>();
+        Model {
+            id: 42, c, decim: 4, s1: w(c * 63, 1), s1_b: w(c, 2), s2: w(c * c * 5, 3), s2_b: w(c, 4),
+            blocks: Vec::new(), head: w(4 * c, 5), head_b: w(4, 6), vocab,
+        }
+    }
+
     pub fn forward(&self, x: &[[f32; 6]]) -> Vec<Vec<f32>> {
         #[cfg(target_arch = "x86_64")]
         if std::is_x86_feature_detected!("avx2") {
@@ -349,12 +376,11 @@ impl Model {
 /// Greedy CTC over logits, continuing from the previous class `prev`.
 /// Each character comes with its confidence: the highest probability the
 /// network gave it over the frames where it is the best class.
-fn ctc_greedy(m: &Model, logits: &[Vec<f32>], prev: &mut usize, out: &mut Vec<(char, f32)>) {
+fn ctc_greedy(m: &Model, best: &[(u8, f32)], prev: &mut usize, out: &mut Vec<(char, f32)>) {
     let mut in_run = false;
-    for row in logits {
-        let b = m.best(row);
+    for &(b, p) in best {
+        let b = b as usize;
         if b != 0 {
-            let p = 1.0 / row.iter().map(|&v| (v - row[b]).exp()).sum::<f32>();
             if b != *prev {
                 out.push((m.vocab[b - 1], p));
                 in_run = true;
@@ -376,6 +402,8 @@ pub static STEPS_RUN: AtomicUsize = AtomicUsize::new(0);
 pub static STEPS_SKIPPED: AtomicUsize = AtomicUsize::new(0);
 /// Steps not run because the network was behind the radio (`LIVE`).
 pub static STEPS_SHED: AtomicUsize = AtomicUsize::new(0);
+/// Steps computed on another computer (`nnremote`).
+pub static STEPS_REMOTE: AtomicUsize = AtomicUsize::new(0);
 /// Input in real time: a network slower than the input must not hold up the
 /// analyzer (samples would be lost, for the classic decoder too), so steps
 /// are left out when more than `SHED_JOBS` per worker are waiting, and one
@@ -410,40 +438,48 @@ fn has_signal(win: &[[f32; 6]]) -> bool {
     hi > expect + 4.0 * expect.sqrt() + 20.0
 }
 
-/// A window for the worker pool and where to send its logits.
-struct Job {
-    m: Arc<Model>,
-    win: Vec<[f32; 6]>,
-    reply: Sender<Vec<Vec<f32>>>,
+/// The best class of every output frame, with its probability.
+pub type Best = Vec<(u8, f32)>;
+
+/// A window for the worker pool and what to do with the result.
+pub struct Job {
+    pub m: Arc<Model>,
+    pub win: Vec<[f32; 6]>,
+    pub done: Box<dyn FnOnce(Best) + Send>,
+}
+
+/// Jobs waiting for a worker thread or for another computer (`nnremote`).
+pub fn queue() -> &'static (Sender<Job>, Receiver<Job>) {
+    static Q: OnceLock<(Sender<Job>, Receiver<Job>)> = OnceLock::new();
+    Q.get_or_init(|| {
+        let q = crossbeam_channel::unbounded::<Job>();
+        start_workers(&q.1);
+        q
+    })
 }
 
 /// Worker threads shared by all channels (see `workers`), so the
 /// network runs on every core while the analyzer thread goes on.
-fn pool() -> &'static Sender<Job> {
-    static POOL: OnceLock<Sender<Job>> = OnceLock::new();
-    POOL.get_or_init(|| {
-        let (tx, rx) = crossbeam_channel::unbounded::<Job>();
-        for i in 0..workers() {
-            let rx = rx.clone();
-            std::thread::Builder::new()
-                .name(format!("nn-{i}"))
-                .spawn(move || {
-                    for job in rx {
-                        let _ = job.reply.send(job.m.forward(&job.win));
-                    }
-                })
-                .expect("spawn neural worker");
-        }
-        tx
-    })
+fn start_workers(rx: &Receiver<Job>) {
+    for i in 0..workers() {
+        let rx = rx.clone();
+        std::thread::Builder::new()
+            .name(format!("nn-{i}"))
+            .spawn(move || {
+                for job in rx {
+                    (job.done)(job.m.best_path(&job.win));
+                }
+            })
+            .expect("spawn neural worker");
+    }
 }
 
 /// A decoding step submitted but not yet turned into text, in order.
 enum Pending {
     /// Noise only: no network run, ends a word.
     Quiet,
-    /// Output frames `first..last` of the logits that `rx` will deliver.
-    Running { first: usize, last: usize, rx: Receiver<Vec<Vec<f32>>> },
+    /// Output frames `first..last` of the result that `rx` will deliver.
+    Running { first: usize, last: usize, rx: Receiver<Best> },
 }
 
 /// Decodes one channel as frames arrive, in steps of about 4 s. The network
@@ -513,7 +549,7 @@ impl Stream {
         let we = (until + CTX).min(self.base + self.frames.len());
         let win = &self.frames[ws - self.base..we - self.base];
         let signal = has_signal(win);
-        if signal && behind(LIVE.load(Ordering::Relaxed), pool().len(), workers()) {
+        if signal && behind(LIVE.load(Ordering::Relaxed), queue().1.len(), workers()) {
             if STEPS_SHED.fetch_add(1, Ordering::Relaxed).is_multiple_of(200) {
                 eprintln!("The neural decoder is behind: {} steps left out so far", STEPS_SHED.load(Ordering::Relaxed));
             }
@@ -521,10 +557,11 @@ impl Stream {
         } else if signal {
             STEPS_RUN.fetch_add(1, Ordering::Relaxed);
             let (reply, rx) = crossbeam_channel::bounded(1);
-            let job = Job { m: m.clone(), win: win.to_vec(), reply };
+            let done = Box::new(move |b| drop(reply.send(b)));
+            let job = Job { m: m.clone(), win: win.to_vec(), done };
             let first = (self.next - ws) / m.decim;
             let last = (until - ws) / m.decim;
-            if pool().send(job).is_ok() {
+            if queue().0.send(job).is_ok() {
                 self.pending.push_back(Pending::Running { first, last, rx });
             }
         } else {
@@ -551,17 +588,17 @@ impl Stream {
                     text.push((' ', 1.0));
                 }
                 Pending::Running { first, last, rx } => {
-                    let logits = if wait { rx.recv().ok() } else {
+                    let best = if wait { rx.recv().ok() } else {
                         match rx.try_recv() {
                             Ok(l) => Some(l),
                             Err(crossbeam_channel::TryRecvError::Empty) => return,
                             Err(_) => None,
                         }
                     };
-                    if let Some(logits) = logits {
-                        let last = (*last).min(logits.len());
+                    if let Some(best) = best {
+                        let last = (*last).min(best.len());
                         if *first < last {
-                            ctc_greedy(m, &logits[*first..last], &mut self.prev, &mut text);
+                            ctc_greedy(m, &best[*first..last], &mut self.prev, &mut text);
                         }
                     }
                 }

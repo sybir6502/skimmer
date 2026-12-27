@@ -32,6 +32,8 @@ pub struct EngineConfig {
     pub lo_offset_hz: f64,
     /// Neural decoder model (text from the network instead of the classic decoder).
     pub neural: Option<Arc<crate::neural::Model>>,
+    /// Another computer that helps with the neural decoder (`nnremote`).
+    pub nn_remote: Option<String>,
     /// Write the input samples (cs16) to this file, with a `.meta` file beside it.
     pub record: Option<std::path::PathBuf>,
     /// With `record`: a directory that gets a new file every this many seconds.
@@ -245,6 +247,11 @@ impl Engine {
         let (tx, rx) = bounded::<Vec<Complex32>>(64);
         if cfg.source.is_hardware() || matches!(cfg.source, SourceKind::File { realtime: true, .. }) {
             crate::neural::LIVE.store(true, Ordering::Relaxed);
+        }
+        if let (Some(m), Some(addr)) = (&cfg.neural, &cfg.nn_remote) {
+            // One connection serves all bands.
+            static STARTED: std::sync::Once = std::sync::Once::new();
+            STARTED.call_once(|| crate::nnremote::start(addr.clone(), m.clone()));
         }
         // Source thread
         {
