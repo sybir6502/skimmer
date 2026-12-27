@@ -472,18 +472,29 @@ Gałąź `nn-rbn` (z `words` + etykiety RBN z `sdrplay-rbn`).
   CER na ostatnich 11 min nagrania (te same stacje co w nauce, więc wynik zawyżony),
   przy 12 / 9 / 6 dB: 0,070 / 0,115 / 0,213; `model_rbn1` 0,222 / 0,367 / 0,574.
 
-Egzamin: 24 minuty zawodów DARC poza nauką, 311 stacji słyszanych przez RBN w okolicy,
-`SKIMMER_NN_ALONE=1` (sieć bez potwierdzania klasycznym dekoderem):
+Egzaminy po 24 minuty, stacje poprawne / nieznane w RBN. „DARC”: koniec zawodów 26.12 poza nauką
+(311 stacji słyszanych przez RBN w okolicy, w tabeli tylko one); „+15 dB”: to samo z dodanym szumem; „zwykły”:
+40 m 26.12 o 18:00, cały dzień poza nauką (wszystkie stacje potwierdzone przez RBN).
 
-| dekoder | stacje | nieznane w RBN | stacje przy szumie +15 dB | nieznane |
-|---|---|---|---|---|
-| bayes | 234 | 5 | 159 | 3 |
-| + `model_rbn1` | 247 | 8 | 170 | 7 |
-| + `model_szum1` | 255 | 8 | 185 | 6 |
+| dekoder | DARC | DARC +15 dB | zwykły |
+|---|---|---|---|
+| bayes | 234 / 5 | 159 / 3 | 20 / 2 |
+| + `model_rbn1`, sam | 247 / 8 | 170 / 7 | 22 / 4 |
+| **+ `model_szum1`, z potwierdzaniem (normalny tryb)** | 246 / 7 | 175 / 6 | 21 / 2 |
+| **+ `model_szum1`, sam** | **255 / 8** | **185 / 6** | 22 / 3 |
+| + `model_szum2`, sam | 251 / 8 | 181 / 6 | 22 / 6 |
+
+„Sam” to `SKIMMER_NN_ALONE=1`. **Wybrany `model_szum1`.** `model_szum2` (jeszcze 60 000 nowych
+sztucznych przykładów i 2351 nadawań ze zwykłego ruchu, 10 epok) ma niższy CER (przy 6 dB 0,137 zamiast 0,213),
+ale nie więcej spotów: dalsze uczenie na tych danych nic już nie daje. Na zwykłym ruchu próba
+jest za mała, żeby sieci rozróżnić.
 
 Większość brakujących stacji bayes też odczytał (78 znaków), głównie jako wołających kogoś
 innego; na ich własnej częstotliwości była u nas silniejsza stacja. Koszt: z siecią
 ok. 4 rdzenie laptopa na 54 kHz pasma w zawodach.
+
+**Dalej:** (1) stacje wołające TEST, odczytane przez bayesa, a niezaspotowane (DK9IW, F/DK9HE, YU0X);
+(2) wpuszczanie znaków z samej sieci przy wysokiej pewności; (3) uczenie na następnych zawodach.
 
 ## Słowa dla innych programów (2026-12-25)
 
