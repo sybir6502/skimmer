@@ -611,6 +611,20 @@ skimmer bench --model model.cwnn
 The network decodes in steps of about 4 s, so text appears a few seconds later
 than with the classic decoder.
 
+If the skimmer's computer is too slow for the network, live decoding leaves out
+network steps instead of falling behind; the classic decoder loses nothing.
+A faster computer can take over part of the work. Both need the same model file:
+
+```sh
+skimmer nn-server --model model.cwnn                       # on the faster computer
+ssh -N -R 127.0.0.1:7390:127.0.0.1:7390 user@skimmer-host  # on the faster computer
+skimmer --model model.cwnn --nn-remote 127.0.0.1:7390      # on the skimmer computer
+```
+
+If the other computer disappears, the skimmer goes on alone and reconnects by
+itself. The connection has no password or encryption, so use it only through an
+SSH tunnel as above. A busy contest band needs about 4 Mbit/s.
+
 ## Language
 
 Messages, the GUI and `--help` are in English by default. Choose another

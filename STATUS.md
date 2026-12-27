@@ -501,6 +501,30 @@ w zawodach nie: wtedy sieć pomija część kroków (`SHED_JOBS` w `neural.rs`, 
 decoder is behind”), a klasyczny dekoder nie traci próbek. W teście na zawodach pominięta była
 połowa kroków, a opóźnienie nie narastało.
 
+### Sieć liczona na innym komputerze (`nn-server`, `--nn-remote`, 2026-12-27)
+
+Potacat to maszyna wirtualna na Pentium Silver J5005: 4 rdzenie, bez AVX2 (typ procesora `host`
+w Proxmoxie nic nie zmienił). `skimmer nn-server --model M` liczy okna sieci dla skimmera
+uruchomionego z tym samym modelem i `--nn-remote HOST:PORT` (`src/nnremote.rs`). Lokalne wątki
+i połączenie biorą zadania z jednej kolejki; gdy serwer nie odpowiada przez 3 s albo zniknie,
+zadania wracają do kolejki, a połączenie jest ponawiane co 5 s. Bez hasła i szyfrowania, więc
+tylko przez tunel SSH, zestawiany z komputera z serwerem:
+
+    skimmer nn-server --model model_szum1.cwnn
+    ssh -N -R 127.0.0.1:7390:127.0.0.1:7390 tom@potacat
+    skimmer decode --model model_szum1.cwnn --nn-remote 127.0.0.1:7390   # na potacat
+
+2 minuty zawodów DARC w czasie rzeczywistym na potacat, serwer na laptopie w Warszawie:
+
+| | kroki sieci policzone | pominięte | znaki |
+|---|---|---|---|
+| bez sieci | – | – | 83 |
+| sam potacat | 2016 | 1781 | 86 |
+| z laptopem | 3757 (2913 na laptopie) | 40 | 90 |
+| z laptopem, serwer wyłączony na 30 s | 3275 (2178 na laptopie) | 522 | 88 |
+
+Łącze: ok. 3,7 Mbit/s w stronę serwera. Na żywo jeszcze nie włączone (najpierw TTC 29.12).
+
 **Dalej:** (1) stacje wołające TEST, odczytane przez bayesa, a niezaspotowane (DK9IW, F/DK9HE, YU0X);
 (2) wpuszczanie znaków z samej sieci przy wysokiej pewności; (3) uczenie na następnych zawodach.
 

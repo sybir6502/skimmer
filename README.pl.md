@@ -614,6 +614,20 @@ skimmer bench --model model.cwnn
 Sieć dekoduje w krokach po ok. 4 s, więc tekst pojawia się kilka sekund później
 niż z klasycznym dekoderem.
 
+Gdy komputer ze skimmerem jest za wolny na sieć, przy pracy na żywo część kroków
+sieci jest pomijana, żeby nie rosło opóźnienie; klasyczny dekoder nic nie traci.
+Część pracy może przejąć szybszy komputer. Oba potrzebują tego samego pliku modelu:
+
+```sh
+skimmer nn-server --model model.cwnn                       # na szybszym komputerze
+ssh -N -R 127.0.0.1:7390:127.0.0.1:7390 user@skimmer-host  # na szybszym komputerze
+skimmer --model model.cwnn --nn-remote 127.0.0.1:7390      # na komputerze ze skimmerem
+```
+
+Gdy drugi komputer zniknie, skimmer liczy dalej sam i łączy się ponownie bez
+pomocy. Połączenie nie ma hasła ani szyfrowania, więc używaj go tylko przez
+tunel SSH, jak wyżej. Pełne pasmo w zawodach potrzebuje ok. 4 Mbit/s.
+
 ## Język
 
 Domyślnie komunikaty, GUI i `--help` są po angielsku. Inny język wybiera się
