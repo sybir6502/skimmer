@@ -564,8 +564,8 @@ To samo nagranie policzone od nowa z pliku na laptopie (27.12, 9:00–11:00 UTC,
 
 `model_szum1` uczył się na pierwszych ok. 100 min tego nagrania. Na końcówce, której nie widział
 (10:35–10:57): 218 znaków zamiast 198 (+10%), spotów 1119 zamiast 995. W ciągu dwóch godzin
-ta różnica prawie znika, bo Bayes i tak trafia na większość tych stacji później: sieć daje
-głównie szybsze spoty, nie nowe stacje. Laptop pominął ok. 16% okien sieci (8 wątków).
+ta różnica prawie znika. Prawdopodobnie Bayes i tak trafia na większość tych stacji później,
+więc sieć daje głównie szybsze spoty, nie nowe stacje (nie sprawdzone). Laptop pominął ok. 16% okien sieci (8 wątków).
 
 Spoty `DE` (stacje bez CQ/TEST) dają prawie wszystkie niepotwierdzone znaki.
 
