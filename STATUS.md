@@ -555,6 +555,18 @@ wcześniejsza wersja tej tabeli liczyła też 80 m, stąd było 52% i 45%):
 | mediana pobliskich skimmerów RBN | | 0,8% | 64% | |
 | najlepszy z nich | | | 83% | 1 |
 
+To samo nagranie policzone od nowa z pliku na laptopie (27.12, 9:00–11:00 UTC, te same reguły):
+
+| wszystkie spoty / tylko CQ | znaki | niepotwierdzone | pokrycie | miejsce wśród 57 |
+|---|---|---|---|---|
+| Bayes | 353 / 304 | 4,8% / 1,3% | 71% / 63% | 10 / 31 |
+| Bayes + `model_szum1` | 362 / 311 | 5,2% / 1,3% | 72% / 65% | 9 / 29 |
+
+`model_szum1` uczył się na pierwszych ok. 100 min tego nagrania. Na końcówce, której nie widział
+(10:35–10:57): 218 znaków zamiast 198 (+10%), spotów 1119 zamiast 995. W ciągu dwóch godzin
+ta różnica prawie znika, bo Bayes i tak trafia na większość tych stacji później: sieć daje
+głównie szybsze spoty, nie nowe stacje. Laptop pominął ok. 16% okien sieci (8 wątków).
+
 Spoty `DE` (stacje bez CQ/TEST) dają prawie wszystkie niepotwierdzone znaki.
 
 ### Sieć liczona na innym komputerze (`nn-server`, `--nn-remote`, 2026-12-27)
