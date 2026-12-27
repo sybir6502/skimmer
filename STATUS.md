@@ -517,6 +517,28 @@ odniesienie: co najmniej 2 pobliskie skimmery, bez ocenianego). Nasze wyniki z p
 Doliczenie spotów RBN z 10 minut przed oknem (powtórki są wysyłane rzadko) daje w DARC miejsca 24 / 12 / 9
 i medianę 65%. Uwaga: ±0,5 kHz od mediany tylko dla skimmerów RBN zaniża ich wyniki i daje fałszywe 1. miejsce.
 
+### Próba na sucho przed wysyłaniem do RBN (od 2026-12-27)
+
+`tools/rbn_dryrun.py log` zapisuje równolegle spoty z portu telnet skimmera w Siedlcach i cały strumień RBN
+(niczego nie wysyła), `report` liczy znaki niepotwierdzone przez RBN w ciągu 15 minut i pokrycie, dla
+wszystkich spotów i dla samych CQ, oraz to samo dla pobliskich skimmerów RBN. Działa na laptopie
+w Warszawie jako usługa użytkownika `rbn-proba` do 2027-01-02, dane w `~/skimmer-nagrania/rbn-proba/`:
+
+    python3 tools/rbn_dryrun.py report ~/skimmer-nagrania/rbn-proba
+
+TTC 29.12 idzie z wyłączonym telnetem, więc jego `spots_live.txt` trzeba dołączyć osobno.
+Cel: niepotwierdzonych poniżej 1%.
+
+Sprawdzenie na spotach na żywo z DARC 26.12 (stary program, bez sieci, ok. 2 h):
+
+| | znaki | niepotwierdzone | pokrycie |
+|---|---|---|---|
+| wszystkie spoty | 356 | 15 (4,2%) | 52% |
+| tylko CQ | 304 | 3 (1,0%) | 45% |
+| mediana pobliskich skimmerów RBN | | 0,9% | 55% |
+
+Spoty `DE` (stacje bez CQ/TEST) dają prawie wszystkie niepotwierdzone znaki.
+
 ### Sieć liczona na innym komputerze (`nn-server`, `--nn-remote`, 2026-12-27)
 
 Potacat to maszyna wirtualna na Pentium Silver J5005: 4 rdzenie, bez AVX2 (typ procesora `host`
